@@ -37,7 +37,7 @@ func NewWatchdog(store Store, publisher kafka.Publisher, producer string, cpID s
 			intervalSec = i
 		}
 	}
-	
+
 	thresholdSec := 15 * 60 // 15 minutes default
 	if val := os.Getenv("AEGIS_FSM_WATCHDOG_STUCK_THRESHOLD_SECONDS"); val != "" {
 		if i, err := strconv.Atoi(val); err == nil && i > 0 {
@@ -136,8 +136,8 @@ func (w *Watchdog) InspectOnce(ctx context.Context, now time.Time) (int, int, er
 	for _, m := range markers {
 		parts := strings.Split(m, ":")
 		workerID := "unknown"
-		if len(parts) >= 6 {
-			workerID = parts[4] // format: aegis:cp:dlq:corrupt:<workerID>:<errorType>
+		if len(parts) >= 7 {
+			workerID = parts[5] // format: aegis:cp:state:dlq:corrupt:<workerID>:<errorType>
 			if ring != nil {
 				owner, ok := ring.Owner(workerID)
 				if ok && owner.ID != w.cpID {
@@ -197,7 +197,7 @@ func (w *Watchdog) InspectOnce(ctx context.Context, now time.Time) (int, int, er
 		)
 
 		errMsg := fmt.Sprintf("FSM Corruption: deferred %s event expired without receiving prerequisite %s", state.WorkerDelivered, state.WorkerPostmortemGenerated)
-		
+
 		var inc state.Incident
 		inc.WorkerID = d.WorkerID
 		inc.FailureType = state.FailureType(d.ErrorType)

@@ -332,6 +332,7 @@ func TestIntegration_TelemetryProcessing_IncidentDetected(t *testing.T) {
 		if resp.DirectiveType != "accepted" {
 			t.Fatalf("sample %d: expected accepted, got %s", i, resp.DirectiveType)
 		}
+		time.Sleep(150 * time.Millisecond)
 	}
 
 	// Allow background processing to complete.

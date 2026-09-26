@@ -235,9 +235,11 @@ func TestAddAndEvaluateClearsWindow(t *testing.T) {
 	
 	workerID := "worker-test-clear"
 	
+	baseTime := time.Now()
 	// Add 3 high temp samples to trigger overheat detection (SustainedSampleCount is 3 by default).
 	for i := 0; i < 3; i++ {
-		sample := state.TelemetrySample{WorkerID: workerID, Timestamp: time.Now(), ReceivedAt: time.Now(), TemperatureCelsius: 90, ModelServerHealthy: true}
+		ts := baseTime.Add(time.Duration(i) * time.Second)
+		sample := state.TelemetrySample{WorkerID: workerID, Timestamp: ts, ReceivedAt: ts, TemperatureCelsius: 90, ModelServerHealthy: true}
 		_, detected, _ := cp.addAndEvaluate(sample)
 		if i < 2 && detected {
 			t.Fatalf("unexpected detection at sample %d", i)
@@ -250,7 +252,8 @@ func TestAddAndEvaluateClearsWindow(t *testing.T) {
 	// Because sample 2 triggered detection, the sliding window must be explicitly cleared.
 	// If it is cleared correctly, the next high temp sample will be treated as the FIRST sample of a new window,
 	// and will therefore NOT trigger an immediate detection.
-	sample := state.TelemetrySample{WorkerID: workerID, Timestamp: time.Now(), ReceivedAt: time.Now(), TemperatureCelsius: 90, ModelServerHealthy: true}
+	ts4 := baseTime.Add(3 * time.Second)
+	sample := state.TelemetrySample{WorkerID: workerID, Timestamp: ts4, ReceivedAt: ts4, TemperatureCelsius: 90, ModelServerHealthy: true}
 	_, detected, _ := cp.addAndEvaluate(sample)
 	if detected {
 		t.Fatal("window was not cleared: 4th sample triggered detection immediately instead of waiting for a new sustained period")

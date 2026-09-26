@@ -77,7 +77,7 @@ func startCPNode(id, address, etcdUrls string, kafkaBrokers []string, extraEnv m
 		"AEGIS_CP_ID="+id,
 		"AEGIS_CP_ADDRESS="+address,
 		"AEGIS_GRPC_ADDRESS="+grpcAddr,
-		"AEGIS_ETCD_URLS="+etcdUrls,
+		"AEGIS_ETCD_ENDPOINTS="+etcdUrls,
 		"AEGIS_KAFKA_BROKERS="+strings.Join(kafkaBrokers, ","),
 		"AEGIS_QUEUE_SIZE=256",
 		"AEGIS_MEMBERSHIP_INTERVAL=50ms",

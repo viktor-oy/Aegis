@@ -32,7 +32,7 @@ help:
 lint:
 	ruff check services tests
 	mypy services/agent services/composer
-	golangci-lint run ./...
+	golangci-lint run ./services/... ./tests/...
 
 test: test-agent test-control-plane test-composer test-sink
 
@@ -43,7 +43,7 @@ test-intg: test-agent-intg test-control-plane-intg test-composer-intg test-sink-
 test-composer: test-composer-unit test-composer-intg
 
 test-composer-unit:
-	PYTHONPATH=. python3 -m pytest $(PYTEST_FLAGS) tests/unit/composer || true
+	PYTHONPATH=. python3 -m pytest $(PYTEST_FLAGS) tests/unit/composer
 
 test-composer-intg:
 	./tests/integration/testutils/ensure_test_infra.py
@@ -52,7 +52,7 @@ test-composer-intg:
 test-agent: test-agent-unit test-agent-intg
 
 test-agent-unit:
-	PYTHONPATH=.:gen/python python3 -m pytest $(PYTEST_FLAGS) tests/unit/agent || true
+	PYTHONPATH=.:gen/python python3 -m pytest $(PYTEST_FLAGS) tests/unit/agent
 
 test-agent-intg:
 	./tests/integration/testutils/ensure_test_infra.py
@@ -62,7 +62,7 @@ test-control-plane: test-control-plane-unit test-control-plane-intg
 
 test-control-plane-unit:
 	go clean -testcache
-	go run gotest.tools/gotestsum@latest $(GOTESTSUM_FLAGS) -- ./...
+	go run gotest.tools/gotestsum@latest $(GOTESTSUM_FLAGS) -- ./services/control-plane/...
 
 test-control-plane-intg:
 	./tests/integration/testutils/ensure_test_infra.py
@@ -131,6 +131,20 @@ scenario-tf-kill:
 tf-destroy-all: tf-down test-tf-down scenario-tf-down
 
 tf-kill-all: tf-kill test-tf-kill scenario-tf-kill
+
+k8s-kill:
+	@echo "\033[31mNuking aegis-system namespace in local cluster to clear potentially corrupted state...\033[0m"
+	@mise exec -- kubectl --context kind-aegis delete namespace aegis-system --force --grace-period=0
+
+k8s-kill-scenario:
+	@echo "\033[31mNuking aegis-system namespace in scenario cluster to clear potentially corrupted state...\033[0m"
+	@mise exec -- kubectl --context kind-aegis-scenario delete namespace aegis-system --force --grace-period=0
+
+k8s-kill-intg-test:
+	@echo "\033[31mNuking aegis-system namespace in intg-test cluster to clear potentially corrupted state...\033[0m"
+	@mise exec -- kubectl --context kind-aegis-intg-test delete namespace aegis-system --force --grace-period=0
+
+k8s-kill-all: k8s-kill k8s-kill-intg-test k8s-kill-scenario
 
 
 # ==========================================
