@@ -9,7 +9,7 @@ import grpc
 import httpx
 import pytest
 import pytest_asyncio
-from gen.python.aegis.v1 import aegis_pb2, aegis_pb2_grpc
+from aegis.v1 import aegis_pb2, aegis_pb2_grpc
 
 
 class MockControlPlane(aegis_pb2_grpc.ControlPlaneTelemetryServicer):

@@ -112,7 +112,7 @@ func main() {
 	}
 
 	if *etcdUrlsStr == "" {
-		if envUrls := os.Getenv("AEGIS_ETCD_URLS"); envUrls != "" {
+		if envUrls := os.Getenv("AEGIS_ETCD_ENDPOINTS"); envUrls != "" {
 			*etcdUrlsStr = envUrls
 		} else if portsJSONFound && portsData[*usecase] != nil {
 			if port, ok := portsData[*usecase]["etcd"].(float64); ok {
@@ -120,7 +120,7 @@ func main() {
 			}
 		}
 		if *etcdUrlsStr == "" {
-			fmt.Fprintf(os.Stderr, "error: could not determine etcd urls (check scripts/ports.json or AEGIS_ETCD_URLS)\n")
+			fmt.Fprintf(os.Stderr, "error: could not determine etcd urls (check scripts/ports.json or AEGIS_ETCD_ENDPOINTS)\n")
 			os.Exit(1)
 		}
 	}

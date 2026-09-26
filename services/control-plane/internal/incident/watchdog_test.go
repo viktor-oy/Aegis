@@ -204,3 +204,31 @@ func TestWatchdog_IntervalConfiguration(t *testing.T) {
 		t.Fatalf("unexpected InspectOnce result on configured watchdog: err=%v stuck=%d corrupt=%d", err, stuck, corrupt)
 	}
 }
+
+func TestWatchdog_ExpiringDeferralMarksCorrupt(t *testing.T) {
+	store := testutil.NewMockStore()
+	pub := &testutil.MockPublisher{}
+	watchdog := NewWatchdog(store, pub, "cp-test", "cp-a")
+	ctx := context.Background()
+
+	_ = store.SetWorkerState(ctx, membership.WorkerState{
+		WorkerID:     "worker-defer-1",
+		ErrorType:    string(state.FailureECCBurst),
+		IncidentID:   "inc_defer_1",
+		CurrentState: string(state.WorkerPostmortemRequested),
+		UpdatedAt:    time.Now().UTC(),
+	}, "", 0, 0)
+
+	// Defer event with TTL inside the default 120s tolerance window so it is flagged as expiring
+	_ = store.DeferEvent(ctx, "worker-defer-1", string(state.FailureECCBurst), TopicDeliveryStatus, []byte(`{"incident_id":"inc_defer_1","status":"delivered"}`), 10*time.Second)
+
+	_, _, err := watchdog.InspectOnce(ctx, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("InspectOnce failed: %v", err)
+	}
+
+	marker, _ := store.GetDLQMarker(ctx, "worker-defer-1", string(state.FailureECCBurst))
+	if marker == "" {
+		t.Fatalf("expected DLQ marker to be set for expiring deferral")
+	}
+}
