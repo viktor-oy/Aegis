@@ -10,6 +10,7 @@ import (
 	"github.com/aegis/aegis/services/control-plane/internal/hashring"
 	"github.com/aegis/aegis/services/control-plane/internal/incident"
 	"github.com/aegis/aegis/services/control-plane/internal/state"
+	"google.golang.org/protobuf/proto"
 )
 
 type staticRing struct {
@@ -141,9 +142,9 @@ func TestTelemetryFromProto(t *testing.T) {
 		TemperatureCelsius: 72.5,
 		PowerWatts:         250.0,
 		EccErrorCount:      3,
-		InferenceLatencyMs: 45.2,
-		LocalQueueDepth:    12,
-		ModelServerHealthy: true,
+		InferenceLatencyMs: proto.Float64(45.2),
+		LocalQueueDepth:    proto.Uint64(12),
+		ModelServerHealthy: proto.Bool(true),
 		SyntheticFailure:   "normal",
 		CorrelationId:      "corr-42",
 	}
@@ -195,7 +196,7 @@ func TestTelemetryFromProtoInvalidTimestampUsesNow(t *testing.T) {
 	msg := &aegisv1.AgentTelemetry{
 		WorkerId:           "worker-1",
 		Timestamp:          "not-a-timestamp",
-		ModelServerHealthy: true,
+		ModelServerHealthy: proto.Bool(true),
 	}
 	before := time.Now().Add(-time.Second)
 	sample := telemetryFromProto(msg)

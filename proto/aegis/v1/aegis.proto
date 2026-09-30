@@ -14,19 +14,140 @@ service AgentDiagnostics {
 }
 
 message AgentTelemetry {
+  // worker_id is the agent instance (<namespace>--<pod>), node_id is the k8s node it runs on.
   string worker_id = 1;
   string timestamp = 2;
+
+  // Fields 3-8 are the worst case across all GPUs on the worker. They predate per-GPU telemetry
+  // and are kept so older consumers keep working; detection prefers `gpus` when present.
   double gpu_utilization = 3;
   uint64 vram_used_bytes = 4;
   uint64 vram_total_bytes = 5;
   double temperature_celsius = 6;
   double power_watts = 7;
   uint64 ecc_error_count = 8;
-  double inference_latency_ms = 9;
-  uint64 local_queue_depth = 10;
-  bool model_server_healthy = 11;
+
+  // Model-server signals. Optional on purpose: an agent without a model-server probe must leave
+  // them unset, otherwise proto3 zero values read as "unhealthy" / "0 ms".
+  optional double inference_latency_ms = 9;
+  optional uint64 local_queue_depth = 10;
+  optional bool model_server_healthy = 11;
+
   string synthetic_failure = 12;
   string correlation_id = 13;
+
+  string node_id = 14;
+  Lifecycle lifecycle = 15;
+  GpuSystemInfo system = 16;
+  repeated GpuDeviceTelemetry gpus = 17;
+  repeated SdcResult sdc_results = 18;
+  // Sanitized artifacts. Only sent when their content changes (and on the first sample of a stream).
+  repeated DiagnosticArtifact artifacts = 19;
+}
+
+enum Lifecycle {
+  LIFECYCLE_UNSPECIFIED = 0; // running
+  LIFECYCLE_SHUTTING_DOWN = 1;
+}
+
+message GpuSystemInfo {
+  string vendor = 1;              // e.g. "nvidia"
+  string model = 2;               // product name reported by the driver (GPU 0)
+  string driver_version = 3;
+  string cuda_driver_version = 4;
+  string data_source = 5;         // GPU | GPU-MOCK | SYNTHETIC
+  string type_source = 6;         // env | autodetect | synthetic
+}
+
+enum GpuHealth {
+  GPU_HEALTH_UNSPECIFIED = 0;
+  GPU_HEALTH_OK = 1;
+  GPU_HEALTH_DEGRADED = 2;
+  GPU_HEALTH_LOST = 3; // NVML_ERROR_GPU_IS_LOST or the device vanished
+}
+
+message MigDevice {
+  uint32 index = 1;
+  string uuid = 2;                 // MIG-...
+  uint32 gpu_instance_id = 3;
+  uint32 compute_instance_id = 4;
+  string profile = 5;              // e.g. 1g.10gb
+}
+
+message VgpuInstance {
+  uint32 instance_id = 1;
+  string uuid = 2;
+  string type_name = 3;
+}
+
+message GpuDeviceTelemetry {
+  // Identity: physical first, then virtual.
+  uint32 index = 1;
+  string uuid = 2;                 // GPU-...
+  string pci_bus_id = 3;
+  string name = 4;
+  string serial_pseudonym = 5;     // HMAC of the board serial, never the raw value
+  GpuHealth health = 6;
+  bool mig_enabled = 7;
+  repeated MigDevice mig_devices = 8;
+  string virtualization_mode = 9;
+  repeated VgpuInstance vgpu_instances = 10;
+
+  double utilization = 11;         // 0..1
+  uint64 memory_used_bytes = 12;
+  uint64 memory_total_bytes = 13;
+  double temperature_celsius = 14;
+  double power_watts = 15;
+  uint64 throttle_reasons = 16;    // NVML clocks-event reason bitmask
+  uint64 ecc_corrected_volatile = 17;
+  uint64 ecc_uncorrected_volatile = 18;
+  bool remap_pending = 19;
+  bool remap_failure = 20;
+  repeated uint32 xids = 21;       // XID codes seen since the previous sample
+}
+
+enum SdcVerdict {
+  SDC_VERDICT_UNSPECIFIED = 0;
+  SDC_VERDICT_PASS = 1;
+  SDC_VERDICT_FAIL = 2;
+  SDC_VERDICT_SKIP = 3;
+  SDC_VERDICT_WARN = 4;
+  SDC_VERDICT_ERROR = 5; // the test could not run (no CUDA, hostengine error, ...)
+}
+
+// Raw result of the latest silent-data-corruption test on one GPU. The agent never decides that
+// an SDC happened; the control plane does, from these verdicts.
+message SdcResult {
+  string gpu_uuid = 1;
+  string test = 2;                 // e.g. "diagnostic"
+  uint64 run_id = 3;
+  string started_at = 4;
+  string finished_at = 5;
+  SdcVerdict verdict = 6;
+  repeated string error_codes = 7; // e.g. DCGM_FR_FAULTY_MEMORY
+  map<string, uint32> consecutive_failures_by_code = 8;
+  string message = 9;              // sanitized
+  string source = 10;              // e.g. dcgm-4.7.0, synthetic
+}
+
+enum ArtifactKind {
+  ARTIFACT_KIND_UNSPECIFIED = 0;
+  ARTIFACT_KIND_GPU_STATE_DUMP = 1;
+  ARTIFACT_KIND_XID_LOG = 2;
+  ARTIFACT_KIND_SDC_REPORT = 3;
+  ARTIFACT_KIND_STACKTRACE = 4;
+}
+
+message DiagnosticArtifact {
+  ArtifactKind kind = 1;
+  string gpu_uuid = 2;
+  string source = 3;
+  string summary = 4;
+  string content = 5;              // sanitized, capped
+  string content_sha256 = 6;
+  uint64 original_size_bytes = 7;
+  bool truncated = 8;
+  map<string, uint32> redaction_counts = 9;
 }
 
 message ControlPlaneDirective {
@@ -57,4 +178,3 @@ message Ack {
   bool accepted = 1;
   string message = 2;
 }
-

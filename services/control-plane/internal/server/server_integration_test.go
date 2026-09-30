@@ -19,6 +19,7 @@ import (
 	segmentiokafka "github.com/segmentio/kafka-go"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 var (
@@ -162,7 +163,7 @@ func TestIntegration_StreamTelemetry_Accepted(t *testing.T) {
 		Timestamp:          time.Now().UTC().Format(time.RFC3339Nano),
 		GpuUtilization:     0.5,
 		TemperatureCelsius: 60,
-		ModelServerHealthy: true,
+		ModelServerHealthy: proto.Bool(true),
 		CorrelationId:      correlationID,
 	}); err != nil {
 		t.Fatal(err)
@@ -198,7 +199,7 @@ func TestIntegration_StreamTelemetry_Redirect(t *testing.T) {
 		if err := stream.Send(&aegisv1.AgentTelemetry{
 			WorkerId:           workerID,
 			Timestamp:          time.Now().UTC().Format(time.RFC3339Nano),
-			ModelServerHealthy: true,
+			ModelServerHealthy: proto.Bool(true),
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -243,7 +244,7 @@ func TestIntegration_StreamTelemetry_ResourceExhausted(t *testing.T) {
 				if err := stream.Send(&aegisv1.AgentTelemetry{
 					WorkerId:           workerID,
 					Timestamp:          time.Now().UTC().Format(time.RFC3339Nano),
-					ModelServerHealthy: true,
+					ModelServerHealthy: proto.Bool(true),
 				}); err != nil {
 					errChan <- err
 					break
@@ -285,7 +286,7 @@ func TestIntegration_StreamTelemetry_ResourceExhausted(t *testing.T) {
 			err = drainStream.Send(&aegisv1.AgentTelemetry{
 				WorkerId:           workerID,
 				Timestamp:          time.Now().UTC().Format(time.RFC3339Nano),
-				ModelServerHealthy: true,
+				ModelServerHealthy: proto.Bool(true),
 			})
 			if err == nil {
 				resp, rErr := drainStream.Recv()
@@ -320,7 +321,7 @@ func TestIntegration_TelemetryProcessing_IncidentDetected(t *testing.T) {
 			WorkerId:           workerID,
 			Timestamp:          time.Now().UTC().Format(time.RFC3339Nano),
 			TemperatureCelsius: 90,
-			ModelServerHealthy: true,
+			ModelServerHealthy: proto.Bool(true),
 			CorrelationId:      correlationID,
 		}); err != nil {
 			t.Fatal(err)
@@ -383,7 +384,7 @@ func TestIntegration_TelemetryProcessing_HealthyNoIncident(t *testing.T) {
 			Timestamp:          time.Now().UTC().Format(time.RFC3339Nano),
 			GpuUtilization:     0.4,
 			TemperatureCelsius: 55,
-			ModelServerHealthy: true,
+			ModelServerHealthy: proto.Bool(true),
 			VramUsedBytes:      20,
 			VramTotalBytes:     100,
 			CorrelationId:      correlationId,
@@ -415,7 +416,7 @@ func TestIntegration_TelemetryProcessing_ModelUnhealthyImmediate(t *testing.T) {
 	if err := stream.Send(&aegisv1.AgentTelemetry{
 		WorkerId:           workerID,
 		Timestamp:          time.Now().UTC().Format(time.RFC3339Nano),
-		ModelServerHealthy: false,
+		ModelServerHealthy: proto.Bool(false),
 		CorrelationId:      "corr-" + fmt.Sprint(time.Now().UnixNano()),
 	}); err != nil {
 		t.Fatal(err)
@@ -492,7 +493,7 @@ func TestIntegration_HandleDetection_CorruptFSM_DropsTelemetry(t *testing.T) {
 	if err := stream.Send(&aegisv1.AgentTelemetry{
 		WorkerId:           workerID,
 		Timestamp:          time.Now().UTC().Format(time.RFC3339Nano),
-		ModelServerHealthy: true,
+		ModelServerHealthy: proto.Bool(true),
 		SyntheticFailure:   string(state.FailureSynthetic),
 		CorrelationId:      correlationId,
 	}); err != nil {
