@@ -107,7 +107,7 @@ func (cp *ControlPlane) addAndEvaluate(sample state.TelemetrySample) (state.Dete
 		window = detection.NewWindow(cp.rules)
 		cp.windows[sample.WorkerID] = window
 	}
-	
+
 	if !window.IsFresh(sample) {
 		return state.DetectionResult{}, false, false
 	}
@@ -127,9 +127,9 @@ func (cp *ControlPlane) ProcessOne(ctx context.Context) (bool, error) {
 			// Drop stale or out-of-order telemetry silently
 			return true, nil
 		}
-		
+
 		cp.tracker.Observe(sample.WorkerID, sample.ReceivedAt)
-		
+
 		if detected {
 			slog.Warn("failure detected for worker", "component", "GRPC_SERVER", "event", "AGENT_FAILURE_DETECTED", "worker_id", sample.WorkerID, "reason", result.Reason)
 			_, _, err := cp.manager.HandleDetection(ctx, result)
@@ -148,8 +148,9 @@ func (cp *ControlPlane) ProcessOne(ctx context.Context) (bool, error) {
 }
 
 func (cp *ControlPlane) ExpireHeartbeats(ctx context.Context, monotonicNow time.Time) error {
+	ring := cp.currentRing()
 	for _, expired := range cp.tracker.Expired(monotonicNow) {
-		owner, ok := cp.ring.Owner(expired.WorkerID)
+		owner, ok := ring.Owner(expired.WorkerID)
 		if ok && owner.ID != cp.id {
 			continue
 		}
@@ -174,4 +175,3 @@ func (cp *ControlPlane) QueueDepth() int {
 func (cp *ControlPlane) NextHeartbeatDeadline() (heartbeat.HeartbeatDeadline, bool) {
 	return cp.tracker.NextDeadline()
 }
-

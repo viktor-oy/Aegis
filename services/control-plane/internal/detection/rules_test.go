@@ -55,7 +55,7 @@ func TestIsFreshDropsStaleAndOutOfOrderTelemetry(t *testing.T) {
 	if window.IsFresh(s3) {
 		t.Fatal("expected out of order sample to NOT be fresh")
 	}
-	
+
 	// 4. Sample with exact same timestamp is NOT fresh
 	s4 := sample(now.Add(1*time.Second), 65, true)
 	if window.IsFresh(s4) {
@@ -73,7 +73,7 @@ func TestSustainedVRAMPressureDetection(t *testing.T) {
 			VRAMUsedBytes:      95,
 			VRAMTotalBytes:     100, // 95% > 92% threshold
 			TemperatureCelsius: 60,
-			ModelServerHealthy: true,
+			ModelServerHealthy: ptr(true),
 		}
 		result, detected := window.Add(s)
 		if i < 2 && detected {
@@ -100,7 +100,7 @@ func TestECCBurstDetection(t *testing.T) {
 		Timestamp:          now,
 		ECCErrorCount:      10,
 		TemperatureCelsius: 60,
-		ModelServerHealthy: true,
+		ModelServerHealthy: ptr(true),
 	}
 	if _, detected := window.Add(s1); detected {
 		t.Fatal("single sample should not trigger ECC burst")
@@ -126,9 +126,9 @@ func TestSustainedLatencySpikeDetection(t *testing.T) {
 		s := state.TelemetrySample{
 			WorkerID:           "worker-latency",
 			Timestamp:          now.Add(time.Duration(i) * time.Second),
-			InferenceLatencyMS: 3000, // > 2500ms threshold
+			InferenceLatencyMS: ptr(3000.0), // > 2500ms threshold
 			TemperatureCelsius: 60,
-			ModelServerHealthy: true,
+			ModelServerHealthy: ptr(true),
 		}
 		result, detected := window.Add(s)
 		if i < 2 && detected {
@@ -151,7 +151,7 @@ func TestSyntheticFailureFlagDetection(t *testing.T) {
 		WorkerID:             "worker-synth",
 		Timestamp:            time.Now(),
 		TemperatureCelsius:   60,
-		ModelServerHealthy:   true,
+		ModelServerHealthy:   ptr(true),
 		SyntheticFailureFlag: "overheating",
 	}
 	result, detected := window.Add(s)
@@ -169,7 +169,7 @@ func TestSyntheticNormalFlagNoDetection(t *testing.T) {
 		WorkerID:             "worker-normal",
 		Timestamp:            time.Now(),
 		TemperatureCelsius:   60,
-		ModelServerHealthy:   true,
+		ModelServerHealthy:   ptr(true),
 		SyntheticFailureFlag: "normal",
 	}
 	if _, detected := window.Add(s); detected {
@@ -234,6 +234,154 @@ func sample(ts time.Time, temp float64, modelHealthy bool) state.TelemetrySample
 		VRAMUsedBytes:      40,
 		VRAMTotalBytes:     100,
 		TemperatureCelsius: temp,
-		ModelServerHealthy: modelHealthy,
+		ModelServerHealthy: &modelHealthy,
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func gpu(index uint32, uuid string) state.GPUSample {
+	return state.GPUSample{Index: index, UUID: uuid, MemoryUsedBytes: 10, MemoryTotalBytes: 100, TemperatureCelsius: 60}
+}
+
+func gpuSample(ts time.Time, gpus ...state.GPUSample) state.TelemetrySample {
+	return state.TelemetrySample{WorkerID: "ns--agent-x", NodeID: "node-1", Timestamp: ts, GPUs: gpus}
+}
+
+// An agent without a model-server probe leaves the field unset. That used to read as
+// "unhealthy" because proto3 bools default to false.
+func TestModelServerHealthAbsentIsNotUnhealthy(t *testing.T) {
+	window := NewWindow(DefaultRules())
+	s := state.TelemetrySample{WorkerID: "w", Timestamp: time.Now(), TemperatureCelsius: 60}
+	if result, detected := window.Add(s); detected {
+		t.Fatalf("absent model-server health must not trigger detection, got %#v", result)
+	}
+}
+
+func TestLatencyAbsentIsNeverSustained(t *testing.T) {
+	window := NewWindow(DefaultRules())
+	now := time.Now()
+	window.Add(state.TelemetrySample{WorkerID: "w", Timestamp: now, InferenceLatencyMS: ptr(3000.0)})
+	window.Add(state.TelemetrySample{WorkerID: "w", Timestamp: now.Add(time.Second)})
+	if _, detected := window.Add(state.TelemetrySample{WorkerID: "w", Timestamp: now.Add(2 * time.Second), InferenceLatencyMS: ptr(3000.0)}); detected {
+		t.Fatal("a sample without latency breaks the sustained streak")
+	}
+}
+
+func TestECCBurstAfterCounterReset(t *testing.T) {
+	cases := []struct {
+		name   string
+		series []uint64
+		want   bool
+	}{
+		{"monotonic burst", []uint64{2, 2, 2, 5, 9, 11}, true},
+		{"monotonic below threshold", []uint64{2, 3, 4, 5, 6, 7}, false},
+		// GPU reset zeroes the volatile counter. Comparing against the pre-reset baseline (100)
+		// kept this blind until the 100s rolled out of the window.
+		{"burst right after reset", []uint64{100, 100, 100, 100, 100, 0, 4, 9}, true},
+		{"reset alone is not a burst", []uint64{100, 100, 100, 0, 0, 0}, false},
+		{"burst spanning the reset", []uint64{100, 104, 0, 5}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			window := NewWindow(DefaultRules())
+			now := time.Date(2026, 2, 2, 12, 0, 0, 0, time.UTC)
+			var detected bool
+			var result state.DetectionResult
+			for i, v := range tc.series {
+				g := gpu(0, "GPU-aaa")
+				g.ECCUncorrected = v
+				result, detected = window.Add(gpuSample(now.Add(time.Duration(i)*time.Second), g))
+				if detected {
+					break
+				}
+			}
+			if detected != tc.want {
+				t.Fatalf("detected=%v want %v (%#v)", detected, tc.want, result)
+			}
+			if detected && (result.FailureType != state.FailureECCBurst || result.GPU == nil || result.GPU.UUID != "GPU-aaa") {
+				t.Fatalf("unexpected result %#v", result)
+			}
+		})
+	}
+}
+
+// A reset on one GPU must not hide a burst on another, which is what happened when a single
+// summed counter went from 100 to 12.
+func TestECCResetOnOneGPUDoesNotMaskBurstOnAnother(t *testing.T) {
+	window := NewWindow(DefaultRules())
+	now := time.Date(2026, 2, 2, 12, 0, 0, 0, time.UTC)
+	steps := [][2]uint64{{100, 0}, {0, 4}, {0, 12}}
+	var result state.DetectionResult
+	var detected bool
+	for i, st := range steps {
+		g0, g3 := gpu(0, "GPU-zero"), gpu(3, "GPU-three")
+		g0.ECCUncorrected, g3.ECCUncorrected = st[0], st[1]
+		result, detected = window.Add(gpuSample(now.Add(time.Duration(i)*time.Second), g0, g3))
+	}
+	if !detected || result.GPU == nil || result.GPU.UUID != "GPU-three" {
+		t.Fatalf("expected burst on GPU-three, got detected=%v %#v", detected, result)
+	}
+}
+
+func TestSustainedOverheatMustBeOnSameGPU(t *testing.T) {
+	window := NewWindow(DefaultRules())
+	now := time.Date(2026, 2, 2, 12, 0, 0, 0, time.UTC)
+	for i := 0; i < 4; i++ {
+		g0, g1 := gpu(0, "GPU-zero"), gpu(1, "GPU-one")
+		// The hot GPU alternates. The worker-level max would look "sustained"; no single GPU is.
+		if i%2 == 0 {
+			g0.TemperatureCelsius = 92
+		} else {
+			g1.TemperatureCelsius = 92
+		}
+		if result, detected := window.Add(gpuSample(now.Add(time.Duration(i)*time.Second), g0, g1)); detected {
+			t.Fatalf("alternating hot GPUs are not a sustained overheat: %#v", result)
+		}
+	}
+}
+
+func TestPerGPUDetectionCarriesIdentity(t *testing.T) {
+	window := NewWindow(DefaultRules())
+	now := time.Date(2026, 2, 2, 12, 0, 0, 0, time.UTC)
+	var result state.DetectionResult
+	var detected bool
+	for i := 0; i < 3; i++ {
+		g := gpu(2, "GPU-hot")
+		g.PCIBusID = "00000000:3B:00.0"
+		g.TemperatureCelsius = 90
+		g.MIGDevices = []state.MIGDevice{{UUID: "MIG-a"}, {UUID: "MIG-b"}}
+		result, detected = window.Add(gpuSample(now.Add(time.Duration(i)*time.Second), gpu(0, "GPU-cool"), g))
+	}
+	if !detected || result.FailureType != state.FailureGPUOverheat {
+		t.Fatalf("expected overheat, got %#v", result)
+	}
+	if result.NodeID != "node-1" || result.GPU == nil || result.GPU.UUID != "GPU-hot" || result.GPU.Index != 2 ||
+		result.GPU.PCIBusID != "00000000:3B:00.0" || len(result.GPU.MIGUUIDs) != 2 {
+		t.Fatalf("detection lost identity: %#v gpu=%#v", result, result.GPU)
+	}
+}
+
+func TestGPUMissingFromSampleBreaksStreak(t *testing.T) {
+	window := NewWindow(DefaultRules())
+	now := time.Date(2026, 2, 2, 12, 0, 0, 0, time.UTC)
+	hot := gpu(0, "GPU-hot")
+	hot.TemperatureCelsius = 95
+	window.Add(gpuSample(now, hot))
+	window.Add(gpuSample(now.Add(time.Second), gpu(1, "GPU-other")))
+	if _, detected := window.Add(gpuSample(now.Add(2*time.Second), hot)); detected {
+		t.Fatal("a sample that doesn't report the GPU must break its streak")
+	}
+}
+
+func TestLegacySampleHasNoGPURef(t *testing.T) {
+	window := NewWindow(DefaultRules())
+	now := time.Date(2026, 2, 2, 12, 0, 0, 0, time.UTC)
+	var result state.DetectionResult
+	for i := 0; i < 3; i++ {
+		result, _ = window.Add(sample(now.Add(time.Duration(i)*time.Second), 90, true))
+	}
+	if result.FailureType != state.FailureGPUOverheat || result.GPU != nil {
+		t.Fatalf("legacy scalars should still detect, without a GPU ref: %#v", result)
 	}
 }
