@@ -1,0 +1,68 @@
+cmake_minimum_required(VERSION 3.28)
+
+# --- vcpkg wiring (must happen before project()) -------------------------------------------------
+# same release-only triplet for host and target, see cmake/triplets
+set(VCPKG_OVERLAY_TRIPLETS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/triplets" CACHE STRING "")
+set(VCPKG_TARGET_TRIPLET "aegis-linux-release" CACHE STRING "")
+set(VCPKG_HOST_TRIPLET "aegis-linux-release" CACHE STRING "")
+# the builder image has the deps prebuilt, don't rebuild gRPC per preset
+if(DEFINED ENV{VCPKG_INSTALLED_DIR} AND NOT DEFINED VCPKG_INSTALLED_DIR)
+  set(VCPKG_INSTALLED_DIR "$ENV{VCPKG_INSTALLED_DIR}" CACHE PATH "Prebuilt vcpkg dependencies")
+  set(VCPKG_MANIFEST_INSTALL OFF CACHE BOOL "")
+endif()
+
+project(aegis_agent VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+option(AEGIS_BUILD_TESTS "Build unit tests and benchmarks" ON)
+option(AEGIS_WERROR "Treat warnings as errors" ON)
+option(AEGIS_CLANG_TIDY "Run clang-tidy while compiling" OFF)
+option(AEGIS_FUZZ "Build libFuzzer targets (clang only)" OFF)
+set(AEGIS_SANITIZE "" CACHE STRING "Comma separated -fsanitize list, e.g. address,undefined or thread")
+set(AEGIS_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." CACHE PATH "Monorepo root (proto/, contracts/)")
+
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+include(AegisFlags)
+
+find_package(Threads REQUIRED)
+find_package(absl CONFIG REQUIRED)
+find_package(protobuf CONFIG REQUIRED)
+find_package(gRPC CONFIG REQUIRED)
+find_package(re2 CONFIG REQUIRED)
+find_package(OpenSSL REQUIRED)
+find_package(httplib CONFIG REQUIRED)
+find_package(nlohmann_json CONFIG REQUIRED)
+
+if(AEGIS_CLANG_TIDY)
+  find_program(AEGIS_CLANG_TIDY_EXE NAMES clang-tidy-19 clang-tidy REQUIRED)
+  set(CMAKE_CXX_CLANG_TIDY "${AEGIS_CLANG_TIDY_EXE};--quiet")
+endif()
+
+# --- generated code ------------------------------------------------------------------------------
+include(AegisProto)
+
+# --- core: everything that is not vendor specific -----------------------------------------------
+add_library(aegis_core STATIC
+  src/common/time.cc
+  src/config/config.cc
+  src/config/env.cc
+  src/health/health.cc
+  src/identity/identity.cc
+  src/log/log.cc
+  src/sim/simulation.cc
+)
+target_include_directories(aegis_core PUBLIC src)
+target_link_libraries(aegis_core
+  PUBLIC aegis_proto absl::status absl::statusor absl::strings absl::time
+         absl::synchronization absl::random_random gRPC::grpc++ nlohmann_json::nlohmann_json Threads::Threads
+  PRIVATE re2::re2 OpenSSL::Crypto httplib::httplib)
+aegis_target_flags(aegis_core)
+
+if(AEGIS_BUILD_TESTS)
+  enable_testing()
+  add_subdirectory(tests)
+endif()

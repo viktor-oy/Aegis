@@ -1,0 +1,11 @@
+# gtest macros make classes and globals we can't annotate; the NVML/DCGM fakes are C callbacks over
+# global state that snprintf into fixed buffers (truncation is the point).
+InheritParentConfig: true
+Checks: >
+  -cppcoreguidelines-avoid-non-const-global-variables,
+  -cppcoreguidelines-pro-type-reinterpret-cast,
+  -cppcoreguidelines-special-member-functions,
+  -cert-err58-cpp,
+  -readability-function-size,
+  -bugprone-unchecked-optional-access,
+  -cert-err33-c

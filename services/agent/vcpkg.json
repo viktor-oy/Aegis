@@ -1,0 +1,22 @@
+{
+  "$comment": "Versions come from the builtin-baseline (vcpkg tag 2026.07.29): bump that, not ports, and update VERSION_LEDGER.md.",
+  "name": "aegis-agent",
+  "version-string": "0.1.0",
+  "builtin-baseline": "9e593bb18ea69cc5095e012465dcd675a822ed0d",
+  "dependencies": [
+    "abseil",
+    "cpp-httplib",
+    "grpc",
+    "nlohmann-json",
+    "openssl",
+    "protobuf",
+    "re2"
+  ],
+  "features": {
+    "tests": {
+      "description": "Unit tests and benchmarks",
+      "dependencies": ["benchmark", "gtest"]
+    }
+  },
+  "default-features": ["tests"]
+}

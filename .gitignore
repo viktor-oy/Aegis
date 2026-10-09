@@ -35,3 +35,14 @@ infra/helm/*/charts/*.tgz
 **/*.tfstate.backup
 **/terraform.tfstate.d/
 .venv/
+
+# C++ agent build and cache outputs
+.vcpkg/
+**/vcpkg_installed/
+services/agent/out/
+CMakeUserPresets.json
+compile_commands.json
+*.profraw
+services/agent/**/crash-*
+services/agent/**/leak-*
+services/agent/**/timeout-*

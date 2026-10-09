@@ -19,17 +19,20 @@ export AEGIS_KUBE_CONTEXT
 export AEGIS_TEST_VERBOSE
 export AEGIS_DEBUG
 
-.PHONY: help lint test test-unit test-intg test-python test-go tilt-infra-up proto docs-check tf-init tf-up tf-down dev-up init-kafka
+.PHONY: help lint test test-unit test-intg tilt-infra-up proto docs-check tf-init tf-up tf-down dev-up init-kafka \
+	agent-builder agent-proto agent-build agent-test agent-asan agent-tsan agent-tidy \
+	agent-format agent-format-check
 
 help:
 	@printf '%s\n' "Aegis targets: lint test test-unit test-intg test-agent test-control-plane test-composer test-sink dev-up tilt-infra-up proto docs-check init-kafka scenario"
+	@printf '%s\n' "C++ agent:     agent-build agent-test agent-asan agent-tsan agent-tidy agent-proto agent-format"
 
 
 # ==========================================
 # === TESTING & LINTING ====================
 # ==========================================
 
-lint:
+lint: agent-format-check
 	ruff check services tests
 	mypy services/agent services/composer
 	golangci-lint run ./services/... ./tests/...
@@ -145,6 +148,57 @@ k8s-kill-intg-test:
 	@mise exec -- kubectl --context kind-aegis-intg-test delete namespace aegis-system --force --grace-period=0
 
 k8s-kill-all: k8s-kill k8s-kill-intg-test k8s-kill-scenario
+
+
+# ==========================================
+# === C++ AGENT ============================
+# ==========================================
+# runs in the builder image with the repo mounted. AGENT_NATIVE=1 uses the host toolchain
+# (gcc 14 + `mise run vcpkg-bootstrap`)
+AGENT_DIR := services/agent
+AGENT_BUILDER_IMAGE ?= aegis-agent-builder:dev
+AGENT_NATIVE ?= 0
+FUZZ_SECONDS ?= 60
+ifeq ($(AGENT_NATIVE),1)
+AGENT_REPO := $(CURDIR)
+# cmake treats any VERBOSE (even 0) as on
+AGENT_RUN := cd $(AGENT_DIR) && env -u VERBOSE
+AGENT_BUILDER_DEP :=
+else
+AGENT_REPO := /src
+AGENT_RUN := docker run --rm -v $(CURDIR):/src -w /src/$(AGENT_DIR) -e HOME=/tmp -u $$(id -u):$$(id -g) $(AGENT_BUILDER_IMAGE)
+AGENT_BUILDER_DEP := agent-builder
+endif
+
+agent-builder:
+	docker build -f $(AGENT_DIR)/Dockerfile --target deps -t $(AGENT_BUILDER_IMAGE) .
+
+agent-proto: $(AGENT_BUILDER_DEP)
+	$(AGENT_RUN) sh -c 'cmake --preset debug >/dev/null && cmake --build --preset debug --target aegis_proto'
+
+agent-build: $(AGENT_BUILDER_DEP)
+	$(AGENT_RUN) sh -c 'cmake --preset debug && cmake --build --preset debug'
+
+agent-test: agent-build
+	$(AGENT_RUN) ctest --preset debug
+
+agent-asan: $(AGENT_BUILDER_DEP)
+	$(AGENT_RUN) sh -c 'cmake --preset asan-ubsan && cmake --build --preset asan-ubsan && ctest --preset asan-ubsan'
+
+# setarch -R needs the personality syscall, docker's default seccomp blocks it
+agent-tsan: $(AGENT_BUILDER_DEP)
+	$(subst docker run ,docker run --security-opt seccomp=unconfined ,$(AGENT_RUN)) sh -c 'cmake --preset tsan && cmake --build --preset tsan && ctest --preset tsan'
+
+# tidy takes 1-2 GB per process; 2 keeps a small colima VM alive
+TIDY_JOBS ?= 2
+agent-tidy: $(AGENT_BUILDER_DEP)
+	$(AGENT_RUN) sh -c 'cmake --preset tidy && cmake --build --preset tidy -- -j$(TIDY_JOBS)'
+
+agent-format: $(AGENT_BUILDER_DEP)
+	$(AGENT_RUN) sh -c 'find src tests bench -name "*.cc" -o -name "*.h" | xargs clang-format -i'
+
+agent-format-check: $(AGENT_BUILDER_DEP)
+	$(AGENT_RUN) sh -c 'find src tests bench -name "*.cc" -o -name "*.h" | xargs clang-format --dry-run --Werror'
 
 
 # ==========================================
