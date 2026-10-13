@@ -7,9 +7,14 @@ add_executable(aegis_agent_tests
   unit/health_test.cc
   unit/identity_test.cc
   unit/json_test.cc
+  unit/pseudonymizer_test.cc
+  unit/sanitizer_test.cc
+  unit/summarizer_test.cc
   unit/time_test.cc
 )
 target_link_libraries(aegis_agent_tests PRIVATE aegis_core GTest::gtest_main GTest::gmock)
+target_compile_definitions(aegis_agent_tests PRIVATE
+  AEGIS_REDACTION_VECTORS="${AEGIS_REPO_ROOT}/contracts/redaction/vectors.json")
 aegis_target_flags(aegis_agent_tests)
 if(AEGIS_SANITIZE MATCHES "thread")
   # TSan breaks on 6.x kernels' mmap randomization; run with ASLR off (make agent-tsan)

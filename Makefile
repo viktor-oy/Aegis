@@ -20,12 +20,12 @@ export AEGIS_TEST_VERBOSE
 export AEGIS_DEBUG
 
 .PHONY: help lint test test-unit test-intg tilt-infra-up proto docs-check tf-init tf-up tf-down dev-up init-kafka \
-	agent-builder agent-proto agent-build agent-test agent-asan agent-tsan agent-tidy \
+	agent-builder agent-proto agent-build agent-test agent-asan agent-tsan agent-tidy agent-fuzz agent-bench \
 	agent-format agent-format-check
 
 help:
 	@printf '%s\n' "Aegis targets: lint test test-unit test-intg test-agent test-control-plane test-composer test-sink dev-up tilt-infra-up proto docs-check init-kafka scenario"
-	@printf '%s\n' "C++ agent:     agent-build agent-test agent-asan agent-tsan agent-tidy agent-proto agent-format"
+	@printf '%s\n' "C++ agent:     agent-build agent-test agent-asan agent-tsan agent-tidy agent-fuzz agent-bench agent-proto agent-format"
 
 
 # ==========================================
@@ -193,6 +193,13 @@ agent-tsan: $(AGENT_BUILDER_DEP)
 TIDY_JOBS ?= 2
 agent-tidy: $(AGENT_BUILDER_DEP)
 	$(AGENT_RUN) sh -c 'cmake --preset tidy && cmake --build --preset tidy -- -j$(TIDY_JOBS)'
+
+agent-fuzz: $(AGENT_BUILDER_DEP)
+	$(AGENT_RUN) sh -c 'cmake --preset fuzz && cmake --build --preset fuzz && \
+		for f in sanitizer_fuzz summarizer_fuzz; do out/build/fuzz/tests/fuzz/$$f -max_total_time=$(FUZZ_SECONDS) || exit 1; done'
+
+agent-bench: $(AGENT_BUILDER_DEP)
+	$(AGENT_RUN) sh -c 'cmake --preset bench && cmake --build --preset bench && out/build/bench/bench/aegis_agent_bench'
 
 agent-format: $(AGENT_BUILDER_DEP)
 	$(AGENT_RUN) sh -c 'find src tests bench -name "*.cc" -o -name "*.h" | xargs clang-format -i'

@@ -44,20 +44,24 @@ endif()
 
 # --- generated code ------------------------------------------------------------------------------
 include(AegisProto)
+include(AegisRedactionSpec)
 
 # --- core: everything that is not vendor specific -----------------------------------------------
 add_library(aegis_core STATIC
+  src/artifacts/summarizer.cc
   src/common/time.cc
   src/config/config.cc
   src/config/env.cc
   src/health/health.cc
   src/identity/identity.cc
   src/log/log.cc
+  src/sanitize/pseudonymizer.cc
+  src/sanitize/sanitizer.cc
   src/sim/simulation.cc
 )
 target_include_directories(aegis_core PUBLIC src)
 target_link_libraries(aegis_core
-  PUBLIC aegis_proto absl::status absl::statusor absl::strings absl::time
+  PUBLIC aegis_proto aegis_redaction_spec absl::status absl::statusor absl::strings absl::time
          absl::synchronization absl::random_random gRPC::grpc++ nlohmann_json::nlohmann_json Threads::Threads
   PRIVATE re2::re2 OpenSSL::Crypto httplib::httplib)
 aegis_target_flags(aegis_core)
@@ -65,4 +69,8 @@ aegis_target_flags(aegis_core)
 if(AEGIS_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests)
+  add_subdirectory(bench)
+endif()
+if(AEGIS_FUZZ)
+  add_subdirectory(tests/fuzz)
 endif()

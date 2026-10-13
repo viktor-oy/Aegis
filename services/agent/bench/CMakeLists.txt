@@ -1,0 +1,4 @@
+find_package(benchmark CONFIG REQUIRED)
+add_executable(aegis_agent_bench queue_bench.cc sanitizer_bench.cc)
+target_link_libraries(aegis_agent_bench PRIVATE aegis_core benchmark::benchmark_main)
+aegis_target_flags(aegis_agent_bench)
