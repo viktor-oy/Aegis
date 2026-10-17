@@ -48,16 +48,23 @@ include(AegisRedactionSpec)
 
 # --- core: everything that is not vendor specific -----------------------------------------------
 add_library(aegis_core STATIC
+  src/artifacts/artifact_store.cc
   src/artifacts/summarizer.cc
   src/common/time.cc
   src/config/config.cc
   src/config/env.cc
+  src/gpu/provider.cc
+  src/gpu/types.cc
   src/health/health.cc
   src/identity/identity.cc
   src/log/log.cc
   src/sanitize/pseudonymizer.cc
   src/sanitize/sanitizer.cc
   src/sim/simulation.cc
+  src/transport/backoff.cc
+  src/transport/discovery.cc
+  src/transport/stream_client.cc
+  src/transport/telemetry_mapper.cc
 )
 target_include_directories(aegis_core PUBLIC src)
 target_link_libraries(aegis_core
@@ -65,6 +72,16 @@ target_link_libraries(aegis_core
          absl::synchronization absl::random_random gRPC::grpc++ nlohmann_json::nlohmann_json Threads::Threads
   PRIVATE re2::re2 OpenSSL::Crypto httplib::httplib)
 aegis_target_flags(aegis_core)
+# GCC 14 -O2 false positive in abseil's Cord iterator once inlined into grpc::ProtoBufferWriter.
+# It comes from the optimiser, so -isystem doesn't hide it; only this file uses the writer.
+set_source_files_properties(src/transport/stream_client.cc PROPERTIES COMPILE_OPTIONS -Wno-null-dereference)
+
+# --- vendor packages: each one exposes a single factory header -----------------------------------
+add_library(aegis_gpu_synthetic STATIC
+  src/gpu/synthetic/synthetic_provider.cc
+)
+target_link_libraries(aegis_gpu_synthetic PUBLIC aegis_core)
+aegis_target_flags(aegis_gpu_synthetic)
 
 if(AEGIS_BUILD_TESTS)
   enable_testing()
