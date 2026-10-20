@@ -48,6 +48,33 @@ RUN python3 -m venv /opt/aegis-py \
  && /opt/aegis-py/bin/pip check
 ENV PATH=/opt/aegis-py/bin:${PATH}
 
+# NVML/DCGM headers for the build, libdcgm (dlopen()ed) for runtime. DCGM 4.7 is the first with MIG diags
+FROM builder AS nvidia
+ARG TARGETARCH
+RUN set -eu; \
+    case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
+      amd64) repo=x86_64 arch=amd64 \
+             nvml=aebb99f3300c7705e07d04aa753a609b480facd95fb5465db93ba30ed9fd52cf \
+             dcgm_dev=8cc87f30ecc4db206b8916d6a0487f22321ae73f290e494d4ee0a54e98ad217f \
+             dcgm=514701e86f9c156653bd62f9f2a96be89c15f3b20f2ba2225d3360be4d6a1634 ;; \
+      arm64) repo=sbsa arch=arm64 \
+             nvml=6360d40de1676871758bf4e3b79c0287477420f5fb6f7db0f9b4f6582521fba3 \
+             dcgm_dev=650dd3ff009d9b04ad7784a7b15df1fbfb6bb20abba46da84b409af97cc0b7bc \
+             dcgm=06548e9a79d71229854f8b0996c7d158fcce02f3d03efe4670ff1148c185eb40 ;; \
+      *) echo "unsupported arch" >&2; exit 1 ;; \
+    esac; \
+    fetch() { \
+      curl -fsSL -o /tmp/p.deb "https://developer.download.nvidia.com/compute/cuda/repos/debian13/${repo}/$1_${arch}.deb"; \
+      echo "$2  /tmp/p.deb" | sha256sum -c -; \
+      dpkg-deb -x /tmp/p.deb /tmp/x; }; \
+    fetch cuda-nvml-dev-13-4_13.4.92-1 "$nvml"; \
+    fetch datacenter-gpu-manager-4-dev_4.7.0-1 "$dcgm_dev"; \
+    fetch libdcgm_4.7.0-1 "$dcgm"; \
+    mkdir -p /out/include /out/lib; \
+    cp /tmp/x/usr/local/cuda-13.4/targets/*/include/nvml.h /tmp/x/usr/include/datacenter-gpu-manager-4/dcgm_*.h /out/include/; \
+    cp -a /tmp/x/usr/lib/*/libdcgm.so.4* /out/lib/; \
+    test -e /out/lib/libdcgm.so.4
+
 FROM builder AS deps
 WORKDIR /opt/aegis-deps
 COPY services/agent/vcpkg.json ./
@@ -61,3 +88,6 @@ RUN --mount=type=cache,target=/root/.cache/vcpkg \
  && chmod -R a+rX /opt/vcpkg_installed
 # CMakeLists.txt skips manifest installs when this is set
 ENV VCPKG_INSTALLED_DIR=/opt/vcpkg_installed
+# after the slow layer, so a header bump doesn't rebuild gRPC
+# a default system include dir: no CMake include paths, and their warnings stay out of ours
+COPY --from=nvidia /out/include/ /usr/local/include/

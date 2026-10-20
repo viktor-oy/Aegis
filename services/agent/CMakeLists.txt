@@ -50,6 +50,7 @@ include(AegisRedactionSpec)
 add_library(aegis_core STATIC
   src/artifacts/artifact_store.cc
   src/artifacts/summarizer.cc
+  src/artifacts/xid.cc
   src/common/time.cc
   src/config/config.cc
   src/config/env.cc
@@ -77,11 +78,30 @@ aegis_target_flags(aegis_core)
 set_source_files_properties(src/transport/stream_client.cc PROPERTIES COMPILE_OPTIONS -Wno-null-dereference)
 
 # --- vendor packages: each one exposes a single factory header -----------------------------------
+add_library(aegis_gpu_nvidia STATIC
+  src/gpu/nvidia/nvidia_provider.cc
+  src/gpu/nvidia/internal/dcgm_api.cc
+  src/gpu/nvidia/internal/dcgm_sdc_probe.cc
+  src/gpu/nvidia/internal/nvml_api.cc
+  src/gpu/nvidia/internal/nvml_device.cc
+  src/gpu/nvidia/internal/state_dump.cc
+  src/gpu/nvidia/internal/xid_watcher.cc
+)
+target_link_libraries(aegis_gpu_nvidia PUBLIC aegis_core PRIVATE ${CMAKE_DL_LIBS})
+aegis_target_flags(aegis_gpu_nvidia)
+
 add_library(aegis_gpu_synthetic STATIC
   src/gpu/synthetic/synthetic_provider.cc
 )
 target_link_libraries(aegis_gpu_synthetic PUBLIC aegis_core)
 aegis_target_flags(aegis_gpu_synthetic)
+
+# --- application wiring --------------------------------------------------------------------------
+add_library(aegis_app STATIC
+  src/gpu/registry.cc
+)
+target_link_libraries(aegis_app PUBLIC aegis_core aegis_gpu_nvidia aegis_gpu_synthetic)
+aegis_target_flags(aegis_app)
 
 if(AEGIS_BUILD_TESTS)
   enable_testing()

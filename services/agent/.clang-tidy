@@ -41,6 +41,9 @@ Checks: >
 WarningsAsErrors: '*'
 HeaderFilterRegex: '.*/services/agent/src/.*'
 CheckOptions:
+  # X-macro tables (NVML/DCGM symbols)
+  - key: cppcoreguidelines-macro-usage.AllowedRegexp
+    value: '^AEGIS_'
   - key: cppcoreguidelines-special-member-functions.AllowSoleDefaultDtor
     value: true
   - key: cppcoreguidelines-special-member-functions.AllowMissingMoveFunctionsWhenCopyIsDeleted

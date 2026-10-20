@@ -5,11 +5,14 @@ add_executable(aegis_agent_tests
   unit/artifact_store_test.cc
   unit/bounded_queue_test.cc
   unit/config_test.cc
+  unit/dcgm_probe_test.cc
   unit/discovery_backoff_test.cc
   unit/health_test.cc
   unit/identity_test.cc
   unit/json_test.cc
+  unit/nvidia_provider_test.cc
   unit/pseudonymizer_test.cc
+  unit/registry_test.cc
   unit/sanitizer_test.cc
   unit/stream_client_test.cc
   unit/summarizer_test.cc
@@ -17,7 +20,7 @@ add_executable(aegis_agent_tests
   unit/telemetry_mapper_test.cc
   unit/time_test.cc
 )
-target_link_libraries(aegis_agent_tests PRIVATE aegis_core aegis_gpu_synthetic GTest::gtest_main GTest::gmock)
+target_link_libraries(aegis_agent_tests PRIVATE aegis_app GTest::gtest_main GTest::gmock)
 target_compile_definitions(aegis_agent_tests PRIVATE
   AEGIS_REDACTION_VECTORS="${AEGIS_REPO_ROOT}/contracts/redaction/vectors.json")
 aegis_target_flags(aegis_agent_tests)
