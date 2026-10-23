@@ -14,6 +14,7 @@ add_executable(aegis_agent_tests
   unit/pseudonymizer_test.cc
   unit/registry_test.cc
   unit/sanitizer_test.cc
+  unit/sdc_scheduler_test.cc
   unit/stream_client_test.cc
   unit/summarizer_test.cc
   unit/synthetic_provider_test.cc

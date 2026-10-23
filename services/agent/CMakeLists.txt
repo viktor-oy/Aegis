@@ -61,6 +61,7 @@ add_library(aegis_core STATIC
   src/log/log.cc
   src/sanitize/pseudonymizer.cc
   src/sanitize/sanitizer.cc
+  src/sdc/sdc_scheduler.cc
   src/sim/simulation.cc
   src/transport/backoff.cc
   src/transport/discovery.cc
