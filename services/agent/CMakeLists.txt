@@ -48,6 +48,7 @@ include(AegisRedactionSpec)
 
 # --- core: everything that is not vendor specific -----------------------------------------------
 add_library(aegis_core STATIC
+  src/admin/admin_server.cc
   src/artifacts/artifact_store.cc
   src/artifacts/summarizer.cc
   src/artifacts/xid.cc
@@ -99,10 +100,16 @@ aegis_target_flags(aegis_gpu_synthetic)
 
 # --- application wiring --------------------------------------------------------------------------
 add_library(aegis_app STATIC
+  src/app/agent.cc
+  src/app/collector.cc
   src/gpu/registry.cc
 )
 target_link_libraries(aegis_app PUBLIC aegis_core aegis_gpu_nvidia aegis_gpu_synthetic)
 aegis_target_flags(aegis_app)
+
+add_executable(aegis-agent src/main.cc)
+target_link_libraries(aegis-agent PRIVATE aegis_app)
+aegis_target_flags(aegis-agent)
 
 if(AEGIS_BUILD_TESTS)
   enable_testing()
