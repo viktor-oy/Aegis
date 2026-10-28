@@ -369,7 +369,8 @@ func TestGPUMissingFromSampleBreaksStreak(t *testing.T) {
 	hot.TemperatureCelsius = 95
 	window.Add(gpuSample(now, hot))
 	window.Add(gpuSample(now.Add(time.Second), gpu(1, "GPU-other")))
-	if _, detected := window.Add(gpuSample(now.Add(2*time.Second), hot)); detected {
+	// GPU-other vanishing is its own (gpu_lost) story; what matters here is no overheat.
+	if result, _ := window.Add(gpuSample(now.Add(2*time.Second), hot)); result.FailureType == state.FailureGPUOverheat {
 		t.Fatal("a sample that doesn't report the GPU must break its streak")
 	}
 }
@@ -383,5 +384,128 @@ func TestLegacySampleHasNoGPURef(t *testing.T) {
 	}
 	if result.FailureType != state.FailureGPUOverheat || result.GPU != nil {
 		t.Fatalf("legacy scalars should still detect, without a GPU ref: %#v", result)
+	}
+}
+
+func sdc(uuid string, run uint64, verdict string, streaks map[string]uint32) state.SDCResult {
+	return state.SDCResult{GPUUUID: uuid, Test: "diagnostic", RunID: run, Verdict: verdict, ConsecutiveFailuresByCode: streaks}
+}
+
+func TestSDCNeedsReproductionWithoutOtherEvidence(t *testing.T) {
+	window := NewWindow(DefaultRules())
+	now := time.Date(2026, 2, 2, 12, 0, 0, 0, time.UTC)
+	s1 := gpuSample(now, gpu(0, "GPU-a"))
+	s1.SDCResults = []state.SDCResult{sdc("GPU-a", 1, "FAIL", map[string]uint32{"DCGM_FR_FAULTY_MEMORY": 1})}
+	if _, detected := window.Add(s1); detected {
+		t.Fatal("one uncorroborated failure is not an SDC yet")
+	}
+	s2 := gpuSample(now.Add(time.Second), gpu(0, "GPU-a"))
+	s2.SDCResults = []state.SDCResult{sdc("GPU-a", 2, "FAIL", map[string]uint32{"DCGM_FR_FAULTY_MEMORY": 2})}
+	result, detected := window.Add(s2)
+	if !detected || result.FailureType != state.FailureSDC || result.Severity != state.SeverityCritical {
+		t.Fatalf("reproduced integrity failure should be an SDC, got %#v", result)
+	}
+	if result.GPU == nil || result.GPU.UUID != "GPU-a" || len(result.SDCResults) != 1 {
+		t.Fatalf("SDC detection lost its GPU context: %#v", result)
+	}
+}
+
+func TestSDCSingleFailureCorroboratedByEvidence(t *testing.T) {
+	cases := map[string]func(*state.GPUSample){
+		"uncorrected ecc": func(g *state.GPUSample) { g.ECCUncorrected = 2 },
+		"remap failure":   func(g *state.GPUSample) { g.RemapFailure = true },
+		"memory xid":      func(g *state.GPUSample) { g.XIDs = []uint32{94} },
+	}
+	for name, evidence := range cases {
+		t.Run(name, func(t *testing.T) {
+			window := NewWindow(DefaultRules())
+			now := time.Date(2026, 2, 2, 12, 0, 0, 0, time.UTC)
+			window.Add(gpuSample(now, gpu(0, "GPU-a")))
+			g := gpu(0, "GPU-a")
+			evidence(&g)
+			s := gpuSample(now.Add(time.Second), g)
+			s.SDCResults = []state.SDCResult{sdc("GPU-a", 1, "FAIL", map[string]uint32{"DCGM_FR_NAN_VALUE": 1})}
+			result, detected := window.Add(s)
+			if !detected || result.FailureType != state.FailureSDC {
+				t.Fatalf("expected corroborated SDC, got %#v", result)
+			}
+		})
+	}
+}
+
+func TestSDCIgnoresNonIntegrityFailuresAndRepeats(t *testing.T) {
+	window := NewWindow(DefaultRules())
+	now := time.Date(2026, 2, 2, 12, 0, 0, 0, time.UTC)
+	s := gpuSample(now, gpu(0, "GPU-a"))
+	// The test couldn't run properly: not evidence of corruption.
+	s.SDCResults = []state.SDCResult{sdc("GPU-a", 1, "FAIL", map[string]uint32{"DCGM_FR_CUDA_API": 5})}
+	if _, detected := window.Add(s); detected {
+		t.Fatal("DCGM_FR_CUDA_API is not an SDC")
+	}
+	// The agent repeats its latest verdict in every sample; one run is one detection.
+	s2 := gpuSample(now.Add(time.Second), gpu(0, "GPU-a"))
+	s2.SDCResults = []state.SDCResult{sdc("GPU-a", 7, "FAIL", map[string]uint32{"DCGM_FR_FAULTY_MEMORY": 3})}
+	if _, detected := window.Add(s2); !detected {
+		t.Fatal("expected SDC")
+	}
+	window.Clear()
+	s3 := s2
+	s3.Timestamp = now.Add(2 * time.Second)
+	if _, detected := window.Add(s3); detected {
+		t.Fatal("the same run must not fire again after Clear")
+	}
+}
+
+func TestGPULost(t *testing.T) {
+	window := NewWindow(DefaultRules())
+	now := time.Date(2026, 2, 2, 12, 0, 0, 0, time.UTC)
+	lost := gpu(1, "GPU-b")
+	lost.Health = state.GPUHealthLost
+	result, detected := window.Add(gpuSample(now, gpu(0, "GPU-a"), lost))
+	if !detected || result.FailureType != state.FailureGPULost || result.GPU.UUID != "GPU-b" {
+		t.Fatalf("expected gpu_lost on GPU-b, got %#v", result)
+	}
+
+	vanish := NewWindow(DefaultRules())
+	vanish.Add(gpuSample(now, gpu(0, "GPU-a"), gpu(1, "GPU-b")))
+	result, detected = vanish.Add(gpuSample(now.Add(time.Second), gpu(0, "GPU-a")))
+	if !detected || result.FailureType != state.FailureGPULost || result.GPU.UUID != "GPU-b" {
+		t.Fatalf("a GPU that vanishes is lost, got %#v", result)
+	}
+}
+
+func TestArtifactsAreCachedAcrossClearAndAttached(t *testing.T) {
+	window := NewWindow(DefaultRules())
+	now := time.Date(2026, 2, 2, 12, 0, 0, 0, time.UTC)
+	window.MergeArtifacts([]state.Artifact{{Kind: "GPU_STATE_DUMP", GPUUUID: "GPU-a", Content: "v1"}})
+	window.MergeArtifacts([]state.Artifact{{Kind: "GPU_STATE_DUMP", GPUUUID: "GPU-a", Content: "v2"}, {Kind: "STACKTRACE", Content: "t"}})
+	window.Clear()
+	lost := gpu(0, "GPU-a")
+	lost.Health = state.GPUHealthLost
+	result, _ := window.Add(gpuSample(now, lost))
+	if len(result.Artifacts) != 2 || result.Artifacts[0].Content != "v2" || result.Artifacts[1].Kind != "STACKTRACE" {
+		t.Fatalf("expected latest artifacts in stable order, got %#v", result.Artifacts)
+	}
+}
+
+func TestGPUIncidentsOnlyCarryThatGPUsArtifacts(t *testing.T) {
+	window := NewWindow(DefaultRules())
+	now := time.Date(2026, 2, 2, 12, 0, 0, 0, time.UTC)
+	window.MergeArtifacts([]state.Artifact{
+		{Kind: "GPU_STATE_DUMP", GPUUUID: "GPU-a"},
+		{Kind: "GPU_STATE_DUMP", GPUUUID: "GPU-b"},
+		{Kind: "XID_LOG"}, // worker-level: covers every GPU
+	})
+	lost := gpu(1, "GPU-b")
+	lost.Health = state.GPUHealthLost
+	result, detected := window.Add(gpuSample(now, gpu(0, "GPU-a"), lost))
+	if !detected || result.FailureType != state.FailureGPULost {
+		t.Fatalf("expected gpu_lost, got %#v", result)
+	}
+	if len(result.Artifacts) != 2 || result.Artifacts[0].GPUUUID != "GPU-b" || result.Artifacts[1].Kind != "XID_LOG" {
+		t.Fatalf("expected GPU-b's dump and the XID log only, got %#v", result.Artifacts)
+	}
+	if all := window.ArtifactsFor(nil); len(all) != 3 {
+		t.Fatalf("no GPU (missed heartbeat): expected every artifact, got %d", len(all))
 	}
 }

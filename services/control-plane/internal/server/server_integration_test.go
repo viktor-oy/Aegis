@@ -3,11 +3,11 @@
 package server_test
 
 import (
-	"sync"
 	"context"
 	"encoding/json"
 	"fmt"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -126,7 +126,9 @@ func assertNoEvents(t *testing.T, brokers []string, workerID string, correlation
 					continue
 				}
 				var env state.EventEnvelope
-				if err := json.Unmarshal(m.Value, &env); err == nil && env.WorkerID == workerID && env.CorrelationID == correlationID {
+				// An empty correlationID matches any event for the worker (missed-heartbeat
+				// incidents carry a system-generated one).
+				if err := json.Unmarshal(m.Value, &env); err == nil && env.WorkerID == workerID && (correlationID == "" || env.CorrelationID == correlationID) {
 					select {
 					case found <- struct{}{}:
 					default:
@@ -362,6 +364,85 @@ func TestIntegration_TelemetryProcessing_IncidentDetected(t *testing.T) {
 	if env.SchemaVersion != "aegis.events.v1" {
 		t.Errorf("expected schema_version=aegis.events.v1, got %s", env.SchemaVersion)
 	}
+}
+
+func TestIntegration_TelemetryProcessing_GPULostCarriesGPUContext(t *testing.T) {
+	testutils.WipeTestState(t, "etcd")
+
+	stream, err := globalClients[0].StreamTelemetry(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	workerID := testutil.GetWorkerForCP(t, "cp-a", []string{"cp-a", "cp-b"})
+	correlationID := "corr-" + fmt.Sprint(time.Now().UnixNano())
+	if err := stream.Send(&aegisv1.AgentTelemetry{
+		WorkerId:      workerID,
+		NodeId:        "gpu-node-7",
+		Timestamp:     time.Now().UTC().Format(time.RFC3339Nano),
+		CorrelationId: correlationID,
+		Gpus: []*aegisv1.GpuDeviceTelemetry{
+			{Index: 0, Uuid: "GPU-aaaa", Health: aegisv1.GpuHealth_GPU_HEALTH_OK},
+			{Index: 1, Uuid: "GPU-bbbb", Health: aegisv1.GpuHealth_GPU_HEALTH_LOST, Xids: []uint32{79}},
+		},
+		Artifacts: []*aegisv1.DiagnosticArtifact{{
+			Kind:    aegisv1.ArtifactKind_ARTIFACT_KIND_XID_LOG,
+			Source:  "nvml-events",
+			Summary: "XID 79 x1 on GPU 1 (GPU has fallen off the bus)",
+			Content: "2026-10-28T10:00:00.000000Z GPU 1 GPU-bbbb XID 79: GPU has fallen off the bus",
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if resp, err := stream.Recv(); err != nil || resp.DirectiveType != "accepted" {
+		t.Fatalf("expected accepted, got %v %v", resp, err)
+	}
+
+	events := readExpectedEvents(t, testutils.DefaultKafkaBrokers, workerID, []string{
+		"aegis.incident.detected",
+		"aegis.diagnostics.requested",
+		"aegis.diagnostics.collected",
+		"aegis.postmortem.requested",
+	})
+	detected, requested := events[0].Payload, events[3].Payload
+	if detected["failure_type"] != string(state.FailureGPULost) || detected["node_id"] != "gpu-node-7" {
+		t.Fatalf("incident.detected: %#v", detected)
+	}
+	if gpu, _ := detected["gpu"].(map[string]any); gpu == nil || gpu["uuid"] != "GPU-bbbb" {
+		t.Fatalf("incident.detected gpu: %#v", detected["gpu"])
+	}
+	artifacts, _ := requested["artifacts"].([]any)
+	if len(artifacts) != 1 || artifacts[0].(map[string]any)["kind"] != "XID_LOG" {
+		t.Fatalf("postmortem.requested artifacts: %#v", requested["artifacts"])
+	}
+}
+
+func TestIntegration_GracefulShutdown_NoMissedHeartbeat(t *testing.T) {
+	testutils.WipeTestState(t, "etcd")
+
+	stream, err := globalClients[0].StreamTelemetry(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	workerID := testutil.GetWorkerForCP(t, "cp-a", []string{"cp-a", "cp-b"})
+	for _, lifecycle := range []aegisv1.Lifecycle{aegisv1.Lifecycle_LIFECYCLE_UNSPECIFIED, aegisv1.Lifecycle_LIFECYCLE_SHUTTING_DOWN} {
+		if err := stream.Send(&aegisv1.AgentTelemetry{
+			WorkerId:           workerID,
+			Timestamp:          time.Now().UTC().Format(time.RFC3339Nano),
+			TemperatureCelsius: 55,
+			Lifecycle:          lifecycle,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := stream.Recv(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	_ = stream.CloseSend()
+
+	// Default heartbeat expiry is 15s; give the expiry loop time to (not) fire.
+	time.Sleep(18 * time.Second)
+	assertNoEvents(t, testutils.DefaultKafkaBrokers, workerID, "", "aegis.incident.detected")
 }
 
 func TestIntegration_TelemetryProcessing_HealthyNoIncident(t *testing.T) {

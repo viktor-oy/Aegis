@@ -89,7 +89,9 @@ func TestQueueDepth(t *testing.T) {
 	}
 
 	sample := state.TelemetrySample{WorkerID: "worker-a", Timestamp: time.Now(), ReceivedAt: time.Now(), ModelServerHealthy: ptr(true)}
-	cp.Ingest(context.Background(), sample)
+	if _, err := cp.Ingest(context.Background(), sample); err != nil {
+		t.Fatal(err)
+	}
 
 	if cp.QueueDepth() != 1 {
 		t.Fatalf("expected queue depth 1, got %d", cp.QueueDepth())
@@ -102,7 +104,9 @@ func TestProcessOneDrainsQueue(t *testing.T) {
 	cp := New("cp-a", "a:50051", staticRing{member: hashring.Member{ID: "cp-a", Address: "a:50051"}}, manager, 64, time.Second)
 
 	sample := state.TelemetrySample{WorkerID: "worker-a", Timestamp: time.Now(), ReceivedAt: time.Now(), ModelServerHealthy: ptr(true)}
-	cp.Ingest(context.Background(), sample)
+	if _, err := cp.Ingest(context.Background(), sample); err != nil {
+		t.Fatal(err)
+	}
 
 	processed, err := cp.ProcessOne(context.Background())
 	if err != nil {
@@ -326,4 +330,75 @@ func TestExpireHeartbeatsReadsRingUnderLock(t *testing.T) {
 		}
 	}
 	<-done
+}
+
+func TestGracefulShutdownRetiresWorkerWithoutMissedHeartbeat(t *testing.T) {
+	store := testutil.NewMockStore()
+	pub := &testutil.MockPublisher{}
+	manager := incident.NewManager(store, pub, okDiagnostics{}, "cp-a", time.Minute)
+	cp := New("cp-a", "a:50051", staticRing{member: hashring.Member{ID: "cp-a", Address: "a:50051"}}, manager, 8, time.Second)
+
+	now := time.Now()
+	stale := state.TelemetrySample{WorkerID: "ns--pod-a", Timestamp: now, ReceivedAt: now}
+	bye := state.TelemetrySample{WorkerID: "ns--pod-a", Timestamp: now.Add(time.Second), ReceivedAt: now.Add(time.Second), ShuttingDown: true}
+	for _, s := range []state.TelemetrySample{bye, stale} { // the stale one arrives late
+		if _, err := cp.Ingest(context.Background(), s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := cp.ProcessOne(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := cp.ExpireHeartbeats(context.Background(), now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(pub.Events()); n != 0 {
+		t.Fatalf("graceful shutdown must not produce incidents, got %d events", n)
+	}
+	cp.mu.Lock()
+	_, kept := cp.windows["ns--pod-a"]
+	cp.mu.Unlock()
+	if kept {
+		t.Fatal("window should be dropped for a retired worker")
+	}
+}
+
+func TestDetectionPayloadCarriesGPUContextAndArtifacts(t *testing.T) {
+	store := testutil.NewMockStore()
+	pub := &testutil.MockPublisher{}
+	manager := incident.NewManager(store, pub, okDiagnostics{}, "cp-a", time.Minute)
+	cp := New("cp-a", "a:50051", staticRing{member: hashring.Member{ID: "cp-a", Address: "a:50051"}}, manager, 8, time.Second)
+
+	now := time.Now()
+	lost := state.GPUSample{Index: 1, UUID: "GPU-b", Health: state.GPUHealthLost}
+	s := state.TelemetrySample{
+		WorkerID: "ns--pod-a", NodeID: "gpu-node-7", Timestamp: now, ReceivedAt: now,
+		GPUs:      []state.GPUSample{{Index: 0, UUID: "GPU-a", Health: state.GPUHealthOK}, lost},
+		Artifacts: []state.Artifact{{Kind: "XID_LOG", Content: "XID 79: GPU has fallen off the bus"}},
+	}
+	if _, err := cp.Ingest(context.Background(), s); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cp.ProcessOne(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	events := pub.Events()
+	if len(events) != 4 {
+		t.Fatalf("expected the full incident flow, got %d events", len(events))
+	}
+	detected, requested := events[0].Envelope.Payload, events[3].Envelope.Payload
+	if detected["node_id"] != "gpu-node-7" || detected["failure_type"] != string(state.FailureGPULost) {
+		t.Fatalf("incident.detected lacks identity: %#v", detected)
+	}
+	if ref, _ := detected["gpu"].(*state.GPURef); ref == nil || ref.UUID != "GPU-b" {
+		t.Fatalf("incident.detected lacks the GPU: %#v", detected["gpu"])
+	}
+	if _, ok := detected["artifacts"]; ok {
+		t.Fatal("incident.detected should stay small (no artifacts)")
+	}
+	if arts, _ := requested["artifacts"].([]state.Artifact); len(arts) != 1 || arts[0].Kind != "XID_LOG" {
+		t.Fatalf("postmortem.requested must carry the artifacts: %#v", requested["artifacts"])
+	}
 }

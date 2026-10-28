@@ -27,6 +27,10 @@ type Tracker struct {
 	timeout time.Duration
 	workers map[string]WorkerState
 	queue   deadlineHeap
+	// retired holds workers that said goodbye (graceful shutdown) and when we heard it. Anything
+	// received before that instant is a late delivery from the old connection and must not bring
+	// the worker back; it would only expire later into a false missed_heartbeat.
+	retired map[string]time.Time
 }
 
 func NewTracker(timeout time.Duration) *Tracker {
@@ -34,12 +38,48 @@ func NewTracker(timeout time.Duration) *Tracker {
 		timeout: timeout,
 		workers: map[string]WorkerState{},
 		queue:   deadlineHeap{},
+		retired: map[string]time.Time{},
+	}
+}
+
+// Forget stops tracking a worker that shut down gracefully. Stale heap entries are skipped by
+// the generation check, same as for re-observed workers.
+func (t *Tracker) Forget(workerID string, at time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.workers, workerID)
+	t.retired[workerID] = at
+	t.gcRetiredLocked(at)
+}
+
+// Retired reports whether a sample received at receivedAt belongs to a worker that has already
+// shut down. A sample received after the goodbye means the ID is back (same-ID restart).
+func (t *Tracker) Retired(workerID string, receivedAt time.Time) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	at, ok := t.retired[workerID]
+	return ok && !receivedAt.After(at)
+}
+
+func (t *Tracker) gcRetiredLocked(now time.Time) {
+	// A late delivery older than a couple of expiry periods is not coming anymore.
+	for id, at := range t.retired {
+		if now.Sub(at) > 2*t.timeout {
+			delete(t.retired, id)
+		}
 	}
 }
 
 func (t *Tracker) Observe(workerID string, monotonicNow time.Time) WorkerState {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+
+	if at, ok := t.retired[workerID]; ok {
+		if !monotonicNow.After(at) {
+			return t.workers[workerID]
+		}
+		delete(t.retired, workerID)
+	}
 
 	current := t.workers[workerID]
 	current.WorkerID = workerID

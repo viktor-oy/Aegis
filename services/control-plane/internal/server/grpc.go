@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"io"
+	"maps"
+	"strings"
 	"time"
 
 	aegisv1 "github.com/aegis/aegis/gen/go/aegis/v1"
@@ -100,6 +102,34 @@ func telemetryFromProto(msg *aegisv1.AgentTelemetry) state.TelemetrySample {
 		for _, g := range gpus {
 			sample.GPUs = append(sample.GPUs, gpuFromProto(g))
 		}
+	}
+	sample.ShuttingDown = msg.GetLifecycle() == aegisv1.Lifecycle_LIFECYCLE_SHUTTING_DOWN
+	for _, r := range msg.GetSdcResults() {
+		sample.SDCResults = append(sample.SDCResults, state.SDCResult{
+			GPUUUID:                   r.GetGpuUuid(),
+			Test:                      r.GetTest(),
+			RunID:                     r.GetRunId(),
+			StartedAt:                 r.GetStartedAt(),
+			FinishedAt:                r.GetFinishedAt(),
+			Verdict:                   strings.TrimPrefix(r.GetVerdict().String(), "SDC_VERDICT_"),
+			ErrorCodes:                append([]string(nil), r.GetErrorCodes()...),
+			ConsecutiveFailuresByCode: maps.Clone(r.GetConsecutiveFailuresByCode()),
+			Message:                   r.GetMessage(),
+			Source:                    r.GetSource(),
+		})
+	}
+	for _, a := range msg.GetArtifacts() {
+		sample.Artifacts = append(sample.Artifacts, state.Artifact{
+			Kind:              strings.TrimPrefix(a.GetKind().String(), "ARTIFACT_KIND_"),
+			GPUUUID:           a.GetGpuUuid(),
+			Source:            a.GetSource(),
+			Summary:           a.GetSummary(),
+			Content:           a.GetContent(),
+			ContentSHA256:     a.GetContentSha256(),
+			OriginalSizeBytes: a.GetOriginalSizeBytes(),
+			Truncated:         a.GetTruncated(),
+			RedactionCounts:   maps.Clone(a.GetRedactionCounts()),
+		})
 	}
 	return sample
 }

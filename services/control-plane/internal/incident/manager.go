@@ -134,11 +134,11 @@ func (m *Manager) HandleDetection(ctx context.Context, result state.DetectionRes
 		return state.Incident{}, false, err
 	}
 
-	if err := m.publish(ctx, TopicIncidentDetected, "aegis.incident.detected", inc, fmt.Sprintf("%s:%s", result.WorkerID, result.FailureType), map[string]any{
+	if err := m.publish(ctx, TopicIncidentDetected, "aegis.incident.detected", inc, fmt.Sprintf("%s:%s", result.WorkerID, result.FailureType), withGPUContext(result, false, map[string]any{
 		"reason":       reason,
 		"failure_type": string(result.FailureType),
 		"severity":     string(result.Severity),
-	}); err != nil {
+	})); err != nil {
 		return state.Incident{}, false, err
 	}
 
@@ -183,13 +183,13 @@ func (m *Manager) HandleDetection(ctx context.Context, result state.DetectionRes
 		}
 		return state.Incident{}, false, err
 	}
-	if err := m.publish(ctx, TopicDiagnosticsCollected, "aegis.diagnostics.collected", inc, fmt.Sprintf("%s:%s", result.WorkerID, result.FailureType), map[string]any{
+	if err := m.publish(ctx, TopicDiagnosticsCollected, "aegis.diagnostics.collected", inc, fmt.Sprintf("%s:%s", result.WorkerID, result.FailureType), withGPUContext(result, true, map[string]any{
 		"diagnostic_status": bundle.DiagnosticStatus,
 		"diagnostics":       bundle.Payload,
 		"reason":            reason,
 		"failure_type":      string(result.FailureType),
 		"severity":          string(result.Severity),
-	}); err != nil {
+	})); err != nil {
 		return state.Incident{}, false, err
 	}
 
@@ -200,17 +200,31 @@ func (m *Manager) HandleDetection(ctx context.Context, result state.DetectionRes
 		}
 		return state.Incident{}, false, err
 	}
-	if err := m.publish(ctx, TopicPostmortemRequested, "aegis.postmortem.requested", inc, fmt.Sprintf("%s:%s", result.WorkerID, result.FailureType), map[string]any{
+	if err := m.publish(ctx, TopicPostmortemRequested, "aegis.postmortem.requested", inc, fmt.Sprintf("%s:%s", result.WorkerID, result.FailureType), withGPUContext(result, true, map[string]any{
 		"diagnostic_status": bundle.DiagnosticStatus,
 		"postmortem_format": "default",
 		"diagnostics":       bundle.Payload,
 		"reason":            reason,
 		"failure_type":      string(result.FailureType),
 		"severity":          string(result.Severity),
-	}); err != nil {
+	})); err != nil {
 		return state.Incident{}, false, err
 	}
 	return inc, true, nil
+}
+
+// withGPUContext adds the node/GPU identity (what a k8s controller needs to cordon or taint) and,
+// for the events the composer reads, the GPU state and sanitized artifacts for the postmortem.
+// Artifacts stay out of incident.detected: it's the alerting event and should stay small.
+func withGPUContext(result state.DetectionResult, includeArtifacts bool, payload map[string]any) map[string]any {
+	payload["node_id"] = result.NodeID
+	payload["gpu"] = result.GPU
+	payload["gpus"] = result.GPUs
+	payload["sdc_results"] = result.SDCResults
+	if includeArtifacts {
+		payload["artifacts"] = result.Artifacts
+	}
+	return payload
 }
 
 func DeterministicID(workerID string, failureType state.FailureType, observedAt time.Time, incidentIDTumblingWindow time.Duration) string {

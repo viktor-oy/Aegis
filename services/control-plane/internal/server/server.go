@@ -112,6 +112,7 @@ func (cp *ControlPlane) addAndEvaluate(sample state.TelemetrySample) (state.Dete
 		return state.DetectionResult{}, false, false
 	}
 
+	window.MergeArtifacts(sample.Artifacts)
 	result, detected := window.Add(sample)
 	if detected {
 		window.Clear()
@@ -119,9 +120,24 @@ func (cp *ControlPlane) addAndEvaluate(sample state.TelemetrySample) (state.Dete
 	return result, detected, true
 }
 
+// forgetWorker is the graceful-shutdown path: the agent told us it is going away (pod deleted,
+// DaemonSet rollout). With pod-instance worker IDs every rollout retires IDs for good, and
+// without this each of them would expire into a missed_heartbeat incident.
+func (cp *ControlPlane) forgetWorker(sample state.TelemetrySample) {
+	cp.tracker.Forget(sample.WorkerID, sample.ReceivedAt)
+	cp.mu.Lock()
+	delete(cp.windows, sample.WorkerID)
+	cp.mu.Unlock()
+	slog.Info("agent shut down gracefully, no longer tracking it", "component", "GRPC_SERVER", "event", "WORKER_RETIRED", "worker_id", sample.WorkerID, "node_id", sample.NodeID)
+}
+
 func (cp *ControlPlane) ProcessOne(ctx context.Context) (bool, error) {
 	select {
 	case sample := <-cp.queue:
+		if cp.tracker.Retired(sample.WorkerID, sample.ReceivedAt) {
+			// Late delivery from an agent that already said goodbye.
+			return true, nil
+		}
 		result, detected, isFresh := cp.addAndEvaluate(sample)
 		if !isFresh {
 			// Drop stale or out-of-order telemetry silently
@@ -129,6 +145,9 @@ func (cp *ControlPlane) ProcessOne(ctx context.Context) (bool, error) {
 		}
 
 		cp.tracker.Observe(sample.WorkerID, sample.ReceivedAt)
+		if sample.ShuttingDown {
+			defer cp.forgetWorker(sample)
+		}
 
 		if detected {
 			slog.Warn("failure detected for worker", "component", "GRPC_SERVER", "event", "AGENT_FAILURE_DETECTED", "worker_id", sample.WorkerID, "reason", result.Reason)
@@ -155,6 +174,15 @@ func (cp *ControlPlane) ExpireHeartbeats(ctx context.Context, monotonicNow time.
 			continue
 		}
 		result := detection.MissedHeartbeat(expired.WorkerID, expired.DeadlineAt, "", cp.rules)
+		// The agent is gone, so its last window is all the GPU context the postmortem will get.
+		cp.mu.Lock()
+		if w := cp.windows[expired.WorkerID]; w != nil {
+			if last, ok := w.Latest(); ok {
+				result.NodeID, result.GPUs, result.SDCResults = last.NodeID, last.GPUs, last.SDCResults
+			}
+			result.Artifacts = w.Artifacts()
+		}
+		cp.mu.Unlock()
 		if _, _, err := cp.manager.HandleDetection(ctx, result); err != nil {
 			return err
 		}

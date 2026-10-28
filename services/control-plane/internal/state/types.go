@@ -35,6 +35,8 @@ const (
 	FailureModelUnhealthy  FailureType = "model_unhealthy"
 	FailureLatencySpike    FailureType = "latency_spike"
 	FailureSynthetic       FailureType = "synthetic_failure"
+	FailureGPULost         FailureType = "gpu_lost"
+	FailureSDC             FailureType = "silent_data_corruption"
 )
 
 type Severity string
@@ -67,7 +69,40 @@ type TelemetrySample struct {
 
 	SyntheticFailureFlag string
 	CorrelationID        string
-	GPUs                 []GPUSample
+	// ShuttingDown is the agent's last sample before a graceful exit (pod deletion, rollout).
+	ShuttingDown bool
+	GPUs         []GPUSample
+	SDCResults   []SDCResult
+	Artifacts    []Artifact
+}
+
+// SDCResult is the latest silent-data-corruption test verdict for one GPU, as the agent saw it.
+// The agent only reports; the silent_data_corruption rule decides.
+type SDCResult struct {
+	GPUUUID                   string            `json:"gpu_uuid"`
+	Test                      string            `json:"test"`
+	RunID                     uint64            `json:"run_id"`
+	StartedAt                 string            `json:"started_at,omitempty"`
+	FinishedAt                string            `json:"finished_at,omitempty"`
+	Verdict                   string            `json:"verdict"`
+	ErrorCodes                []string          `json:"error_codes,omitempty"`
+	ConsecutiveFailuresByCode map[string]uint32 `json:"consecutive_failures_by_code,omitempty"`
+	Message                   string            `json:"message,omitempty"`
+	Source                    string            `json:"source,omitempty"`
+}
+
+// Artifact is a sanitized GPU state dump, XID log, SDC report or stack trace from the agent.
+// Content is already scrubbed on the node; the composer scrubs again before the LLM call.
+type Artifact struct {
+	Kind              string            `json:"kind"`
+	GPUUUID           string            `json:"gpu_uuid,omitempty"`
+	Source            string            `json:"source,omitempty"`
+	Summary           string            `json:"summary,omitempty"`
+	Content           string            `json:"content,omitempty"`
+	ContentSHA256     string            `json:"content_sha256,omitempty"`
+	OriginalSizeBytes uint64            `json:"original_size_bytes,omitempty"`
+	Truncated         bool              `json:"truncated,omitempty"`
+	RedactionCounts   map[string]uint32 `json:"redaction_counts,omitempty"`
 }
 
 type GPUHealth string
@@ -89,23 +124,23 @@ type MIGDevice struct {
 
 // GPUSample is one physical GPU as reported by the agent.
 type GPUSample struct {
-	Index              uint32
-	UUID               string
-	PCIBusID           string
-	Name               string
-	Health             GPUHealth
-	MIGDevices         []MIGDevice
-	Utilization        float64
-	MemoryUsedBytes    uint64
-	MemoryTotalBytes   uint64
-	TemperatureCelsius float64
-	PowerWatts         float64
-	ThrottleReasons    uint64
-	ECCCorrected       uint64
-	ECCUncorrected     uint64
-	RemapPending       bool
-	RemapFailure       bool
-	XIDs               []uint32
+	Index              uint32      `json:"index"`
+	UUID               string      `json:"uuid"`
+	PCIBusID           string      `json:"pci_bus_id,omitempty"`
+	Name               string      `json:"name,omitempty"`
+	Health             GPUHealth   `json:"health,omitempty"`
+	MIGDevices         []MIGDevice `json:"mig_devices,omitempty"`
+	Utilization        float64     `json:"utilization"`
+	MemoryUsedBytes    uint64      `json:"memory_used_bytes"`
+	MemoryTotalBytes   uint64      `json:"memory_total_bytes"`
+	TemperatureCelsius float64     `json:"temperature_celsius"`
+	PowerWatts         float64     `json:"power_watts"`
+	ThrottleReasons    uint64      `json:"throttle_reasons,omitempty"`
+	ECCCorrected       uint64      `json:"ecc_corrected_volatile"`
+	ECCUncorrected     uint64      `json:"ecc_uncorrected_volatile"`
+	RemapPending       bool        `json:"remap_pending,omitempty"`
+	RemapFailure       bool        `json:"remap_failure,omitempty"`
+	XIDs               []uint32    `json:"xids,omitempty"`
 }
 
 func (g GPUSample) MemoryRatio() float64 {
@@ -172,6 +207,11 @@ type DetectionResult struct {
 	Reason        string
 	ObservedAt    time.Time
 	CorrelationID string
+	// GPU context for the postmortem: the worker's GPUs and SDC verdicts at detection time, and
+	// the latest artifact of each kind the agent sent (cached per worker, see detection.Window).
+	GPUs       []GPUSample
+	SDCResults []SDCResult
+	Artifacts  []Artifact
 }
 
 type Incident struct {
