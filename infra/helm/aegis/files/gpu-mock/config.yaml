@@ -1,0 +1,530 @@
+device_defaults:
+  accounting:
+    buffer_size: 4000
+    mode: disabled
+  addressing_mode: hmm
+  architecture: hopper
+  bar1_memory:
+    free_bytes: 274877906944
+    total_bytes: 274877906944
+    used_bytes: 0
+  board_part_number: 699-21010-0200-000
+  brand: nvidia
+  clocks:
+    graphics_app: 1980
+    graphics_app_default: 1980
+    graphics_current: 345
+    graphics_max: 1980
+    memory_app: 2619
+    memory_app_default: 2619
+    memory_current: 2619
+    memory_max: 2619
+    sm_current: 345
+    sm_max: 1980
+    video_current: 345
+    video_max: 1980
+  clocks_throttle_reasons:
+    applications_clocks_setting: false
+    display_clocks_setting: false
+    gpu_idle: true
+    hw_power_brake_slowdown: false
+    hw_slowdown: false
+    hw_thermal_slowdown: false
+    sw_power_cap: false
+    sw_thermal_slowdown: false
+    sync_boost: false
+  compute_capability:
+    major: 9
+    minor: 0
+  compute_mode: default
+  display:
+    active: disabled
+    mode: disabled
+  driver_model:
+    current: N/A
+    pending: N/A
+  dynamic_metrics:
+    utilization:
+      gpu_max: 45
+      gpu_min: 10
+      memory_max: 25
+      memory_min: 5
+      pattern: steady
+  ecc:
+    default_mode: enabled
+    errors:
+      aggregate:
+        double_bit:
+          device_memory: 0
+          l1_cache: 0
+          l2_cache: 0
+          register_file: 0
+          texture_memory: 0
+          total: 0
+        single_bit:
+          device_memory: 0
+          l1_cache: 0
+          l2_cache: 0
+          register_file: 0
+          texture_memory: 0
+          total: 0
+      volatile:
+        double_bit:
+          device_memory: 0
+          l1_cache: 0
+          l2_cache: 0
+          register_file: 0
+          texture_memory: 0
+          total: 0
+        single_bit:
+          device_memory: 0
+          l1_cache: 0
+          l2_cache: 0
+          register_file: 0
+          texture_memory: 0
+          total: 0
+    mode_current: enabled
+    mode_pending: enabled
+  encoder_stats:
+    average_fps: 0
+    average_latency_us: 0
+    session_count: 0
+  fabric:
+    clique_id: 0
+    cluster_uuid: 00000000-0000-0000-0000-000000000001
+    state: auto
+  fan:
+    count: 0
+    speed_percent: N/A
+    target_speed_percent: N/A
+  fbc_stats:
+    average_fps: 0
+    average_latency_us: 0
+    session_count: 0
+  features:
+    fp8_support: true
+    transformer_engine: true
+  gpu_operation_mode:
+    current: all_on
+    pending: all_on
+  gsp_firmware:
+    mode: enabled
+    version: 580.65.06
+  inforom:
+    ecc_object: "7.16"
+    image_version: H100.0200.00.04
+    oem_object: "2.1"
+    pwr_object: N/A
+  memory:
+    free_bytes: 84825604096
+    memory_bus_width: 5120
+    reserved_bytes: 1073741824
+    total_bytes: 85899345920
+    used_bytes: 0
+  mig:
+    gpu_instances:
+    - count: 2
+      profile: 1g.10gb
+    max_gpu_instances: 7
+    mode_current: enabled
+    mode_pending: enabled
+  name: NVIDIA H100 80GB HBM3
+  num_gpu_cores: 16896
+  pci:
+    device_id: 590352606
+    subsystem_id: 381751518
+  pcie:
+    current_link_gen: 5
+    current_link_width: 16
+    max_link_gen: 5
+    max_link_width: 16
+    replay_counter: 0
+    rx_throughput_kbps: 0
+    tx_throughput_kbps: 0
+  performance_state: P0
+  persistence_mode: enabled
+  power:
+    current_draw_mw: 95000
+    default_limit_mw: 700000
+    enforced_limit_mw: 700000
+    management_mode: enabled
+    management_supported: true
+    max_limit_mw: 700000
+    min_limit_mw: 200000
+    power_state: P0
+    total_energy_consumption_mj: 600000
+  processes: []
+  remapped_rows:
+    availability_histogram:
+      high: 0
+      low: 0
+      max: 1280
+      none: 0
+      partial: 0
+    correctable: 0
+    failure_occurred: false
+    pending: false
+    uncorrectable: 0
+  retired_pages:
+    double_bit_retirement:
+      addresses: []
+      count: 0
+    pending_blacklist: false
+    pending_retirement: false
+    single_bit_retirement:
+      addresses: []
+      count: 0
+  serial: "1562821083900"
+  supported_clocks:
+    memory_clocks:
+    - freq_mhz: 2619
+      graphics_clocks:
+      - 1980
+      - 1965
+      - 1950
+      - 1935
+      - 1920
+      - 1905
+      - 1890
+      - 1875
+      - 1860
+      - 1845
+      - 1830
+      - 1815
+      - 1800
+      - 1785
+      - 1770
+      - 1755
+      - 1740
+      - 1725
+      - 1710
+      - 1695
+      - 1680
+      - 1665
+      - 1650
+      - 1635
+      - 1620
+      - 1605
+      - 1590
+      - 1575
+      - 1560
+      - 1545
+      - 1530
+      - 1515
+      - 1500
+      - 1485
+      - 1470
+      - 1455
+      - 1440
+      - 1425
+      - 1410
+      - 1395
+      - 1380
+      - 1365
+      - 1350
+      - 1335
+      - 1320
+      - 1305
+      - 1290
+      - 1275
+      - 1260
+      - 1245
+      - 1230
+      - 1215
+      - 1200
+      - 1185
+      - 1170
+      - 1155
+      - 1140
+      - 1125
+      - 1110
+      - 1095
+      - 1080
+      - 1065
+      - 1050
+      - 1035
+      - 1020
+      - 1005
+      - 990
+      - 975
+      - 960
+      - 945
+      - 930
+      - 915
+      - 900
+      - 885
+      - 870
+      - 855
+      - 840
+      - 825
+      - 810
+      - 795
+      - 780
+      - 765
+      - 750
+      - 735
+      - 720
+      - 705
+      - 690
+      - 675
+      - 660
+      - 645
+      - 630
+      - 615
+      - 600
+      - 585
+      - 570
+      - 555
+      - 540
+      - 525
+      - 510
+      - 495
+      - 480
+      - 465
+      - 450
+      - 435
+      - 420
+      - 405
+      - 390
+      - 375
+      - 360
+      - 345
+    - freq_mhz: 1593
+      graphics_clocks:
+      - 1980
+      - 1965
+      - 1950
+      - 1935
+      - 1920
+      - 1905
+      - 1890
+      - 1875
+      - 1860
+      - 1845
+      - 1830
+      - 1815
+      - 1800
+      - 1785
+      - 1770
+      - 1755
+      - 1740
+      - 1725
+      - 1710
+      - 1695
+      - 1680
+      - 1665
+      - 1650
+      - 1635
+      - 1620
+      - 1605
+      - 1590
+      - 1575
+      - 1560
+      - 1545
+      - 1530
+      - 1515
+      - 1500
+      - 1485
+      - 1470
+      - 1455
+      - 1440
+      - 1425
+      - 1410
+      - 1395
+      - 1380
+      - 1365
+      - 1350
+      - 1335
+      - 1320
+      - 1305
+      - 1290
+      - 1275
+      - 1260
+      - 1245
+      - 1230
+      - 1215
+      - 1200
+      - 1185
+      - 1170
+      - 1155
+      - 1140
+      - 1125
+      - 1110
+      - 1095
+      - 1080
+      - 1065
+      - 1050
+      - 1035
+      - 1020
+      - 1005
+      - 990
+      - 975
+      - 960
+      - 945
+      - 930
+      - 915
+      - 900
+      - 885
+      - 870
+      - 855
+      - 840
+      - 825
+      - 810
+      - 795
+      - 780
+      - 765
+      - 750
+      - 735
+      - 720
+      - 705
+      - 690
+      - 675
+      - 660
+      - 645
+      - 630
+      - 615
+      - 600
+      - 585
+      - 570
+      - 555
+      - 540
+      - 525
+      - 510
+      - 495
+      - 480
+      - 465
+      - 450
+      - 435
+      - 420
+      - 405
+      - 390
+      - 375
+      - 360
+      - 345
+  thermal:
+    max_operating_c: 83
+    shutdown_threshold_c: 92
+    slowdown_threshold_c: 87
+    target_temperature_c: 83
+    temperature_gpu_c: 34
+    temperature_memory_c: 32
+  utilization:
+    decoder: 0
+    encoder: 0
+    gpu: 0
+    jpeg: 0
+    memory: 0
+    ofa: 0
+  vbios_version: 96.00.74.00.09
+  virtualization:
+    host_vgpu_mode: N/A
+    mode: none
+devices:
+- index: 0
+  minor_number: 0
+  pci:
+    bus_id: 0000:1A:00.0
+  serial: "1562821083900"
+  uuid: GPU-01000100-0000-0000-0000-000000000000
+- index: 1
+  minor_number: 1
+  pci:
+    bus_id: 0000:1B:00.0
+  serial: "1562821083901"
+  uuid: GPU-01000100-0000-0000-0000-000000000001
+- index: 2
+  minor_number: 2
+  pci:
+    bus_id: 0000:4A:00.0
+  serial: "1562821083902"
+  uuid: GPU-01000100-0000-0000-0000-000000000002
+- index: 3
+  minor_number: 3
+  pci:
+    bus_id: 0000:4B:00.0
+  serial: "1562821083903"
+  uuid: GPU-01000100-0000-0000-0000-000000000003
+- index: 4
+  minor_number: 4
+  pci:
+    bus_id: 0000:8A:00.0
+  serial: "1562821083904"
+  uuid: GPU-01000100-0000-0000-0000-000000000004
+- index: 5
+  minor_number: 5
+  pci:
+    bus_id: 0000:8B:00.0
+  serial: "1562821083905"
+  uuid: GPU-01000100-0000-0000-0000-000000000005
+- index: 6
+  minor_number: 6
+  pci:
+    bus_id: 0000:CA:00.0
+  serial: "1562821083906"
+  uuid: GPU-01000100-0000-0000-0000-000000000006
+- index: 7
+  minor_number: 7
+  pci:
+    bus_id: 0000:CB:00.0
+  serial: "1562821083907"
+  uuid: GPU-01000100-0000-0000-0000-000000000007
+infiniband:
+  board_id: MT_0000000838
+  enabled: true
+  fw_version: 28.39.2048
+  guid_prefix: a088c2:0300:ab
+  hca_type: MT4129
+  hcas_per_gpu: 1
+  hw_rev: "0x0"
+  link_layer: InfiniBand
+  node_desc_template: '{node_name} mlx5_{idx}'
+  phys_state: LinkUp
+  port_state: ACTIVE
+  rate_gbps: 400
+nvlink:
+  bandwidth_per_link_mbps: 26562
+  bw_mode:
+    scope: system
+  c2c_enabled: false
+  links_per_gpu: 18
+  switches:
+  - bdf: "0000:05:00.0"
+    device_id: 581112030
+    uuid: NVSwitch-H100-0000-0000-0000-000000000000
+  - bdf: "0000:06:00.0"
+    device_id: 581112030
+    uuid: NVSwitch-H100-0000-0000-0000-000000000001
+  - bdf: "0000:07:00.0"
+    device_id: 581112030
+    uuid: NVSwitch-H100-0000-0000-0000-000000000002
+  - bdf: "0000:08:00.0"
+    device_id: 581112030
+    uuid: NVSwitch-H100-0000-0000-0000-000000000003
+  version: 4
+pcie_topology:
+  root_complexes:
+  - devices:
+    - 0000:1A:00.0
+    - 0000:1B:00.0
+    - 0000:4A:00.0
+    - 0000:4B:00.0
+    - "0000:05:00.0"
+    - "0000:06:00.0"
+    - "0000:07:00.0"
+    - "0000:08:00.0"
+    id: pci0000:00
+    numa_node: 0
+  - devices:
+    - 0000:8A:00.0
+    - 0000:8B:00.0
+    - 0000:CA:00.0
+    - 0000:CB:00.0
+    id: pci0000:80
+    numa_node: 1
+system:
+  cuda_version: "13.0"
+  cuda_version_major: 13
+  cuda_version_minor: 0
+  driver_version: 580.65.06
+  nvml_version: 13.580.65
+version: "1.0"

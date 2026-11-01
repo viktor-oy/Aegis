@@ -3,12 +3,13 @@ load('ext://restart_process', 'docker_build_with_restart')
 
 aegis_env_app = os.getenv('AEGIS_ENV', 'local')
 
-# Parse ports from the unified ports.json loaded in Tiltfile.infra
+# include() doesn't share Tiltfile.infra's globals, so read ports.json again
+port_map_data = decode_json(str(read_file('scripts/ports.json')))
 raw_app_ports = port_map_data.get(aegis_env_app, port_map_data['local'])
 aegis_ports = {
-    'cp': [f"{raw_app_ports['cp']}:{raw_app_ports['cp']}"] if raw_app_ports.get('cp') else [],
-    'agent': [f"{raw_app_ports['agent']}:{raw_app_ports['agent']}"] if raw_app_ports.get('agent') else [],
-    'sink': [f"{raw_app_ports['sink']}:{raw_app_ports['sink']}"] if raw_app_ports.get('sink') else []
+    'cp': ['{0}:{0}'.format(raw_app_ports['cp'])] if raw_app_ports.get('cp') else [],
+    'agent': ['{0}:{0}'.format(raw_app_ports['agent'])] if raw_app_ports.get('agent') else [],
+    'sink': ['{0}:{0}'.format(raw_app_ports['sink'])] if raw_app_ports.get('sink') else []
 }
 
 # Push images to the local registry instead of using `kind load`.
@@ -28,19 +29,14 @@ k8s_resource(
     labels=['control-plane']
 )
 
-docker_build_with_restart(
+# compiled binary, no live update. first build is slow (vcpkg builds grpc)
+docker_build(
     'aegis-agent',
     '.',
     dockerfile='services/agent/Dockerfile',
-    only=['services/agent', 'services/pkg', 'gen/python', 'pyproject.toml'],
-    entrypoint=['python', '-m', 'services.agent.main'],
-    live_update=[
-        sync('pyproject.toml', '/workspace/pyproject.toml'),
-        sync('services/agent', '/workspace/services/agent'),
-        sync('services/pkg', '/workspace/services/pkg'),
-        sync('gen/python', '/workspace/gen/python'),
-        run('python -m pip install -e .', trigger=['pyproject.toml']),
-    ],
+    target='runtime',
+    only=['services/agent', 'proto', 'contracts', 'tests/integration/agent/requirements.txt'],
+    ignore=['services/agent/out'],
 )
 
 k8s_resource(
@@ -53,7 +49,7 @@ docker_build_with_restart(
     'aegis-composer',
     '.',
     dockerfile='services/composer/Dockerfile',
-    only=['services/composer', 'services/pkg', 'pyproject.toml'],
+    only=['services/composer', 'services/pkg', 'contracts/redaction', 'pyproject.toml'],
     entrypoint=['python', '-m', 'services.composer'],
     live_update=[
         sync('pyproject.toml', '/workspace/pyproject.toml'),

@@ -8,8 +8,8 @@ agent:
   image: "aegis-agent:latest"
   imagePullPolicy: IfNotPresent
   simulationMode: "normal"
-  telemetryDataSource: "MOCK"
-  workerIdFormat: "$(NODE_NAME)"
+  telemetryDataSource: "SYNTHETIC"  # GPU | GPU-MOCK | SYNTHETIC
+  workerIdFormat: "$(POD_NAMESPACE)--$(POD_NAME)"
   resources:
     requests:
       cpu: 10m

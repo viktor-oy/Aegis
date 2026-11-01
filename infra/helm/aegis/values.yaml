@@ -8,11 +8,34 @@ agent:
   image: "aegis-agent:latest"
   imagePullPolicy: IfNotPresent
   simulationMode: "normal"
-  telemetryDataSource: "MOCK"
+  # GPU | GPU-MOCK | SYNTHETIC. GPU-MOCK is set automatically when gpuMock.enabled.
+  telemetryDataSource: "SYNTHETIC"
   bootstrapUrls: "aegis-control-plane:50051"
-  workerIdFormat: "$(NODE_NAME)"
+  workerIdFormat: "$(POD_NAMESPACE)--$(POD_NAME)"
   apiPort: 8080
   heartbeatIntervalSeconds: 15
+  terminationGracePeriodSeconds: 30
+  # Optional declared GPU type; verified against the driver, autodetected when empty.
+  gpuType:
+    vendor: ""
+    model: ""
+    driverVersion: ""
+  # Real GPU nodes: "nvidia" plus nvidiaVisibleDevices "all", like dcgm-exporter.
+  runtimeClassName: ""
+  nvidiaVisibleDevices: ""
+  # nv-hostengine for idle-time SDC diagnostics, e.g. nvidia-dcgm.gpu-operator.svc:5555.
+  dcgmHostengine: ""
+  sdc:
+    enabled: true
+  # Secret holding the HMAC key used to pseudonymize GPU serials and process names.
+  redactionKeySecret:
+    name: ""
+    key: "key"
+  # Simulated GPUs from NVIDIA's nvml-mock (see files/gpu-mock/README.md).
+  gpuMock:
+    enabled: false
+    image: "ghcr.io/nvidia/nvml-mock:0.6.0@sha256:ef08b511cf20ea55f49fee7dcf2b97ec252d4107968e1c08dd450643e89b981d"
+  extraEnv: []
   resources:
     requests:
       cpu: 10m
@@ -39,6 +62,8 @@ composer:
   outputTopic: "aegis.postmortem.generated"
   llmBaseUrl: "http://aegis-llm.aegis-system.svc.cluster.local:11434/v1"
   llmModel: "qwen2.5:0.5b"
+  # live | simulated (no model needed; see services/composer/llm_client.py)
+  inferenceMode: "live"
   port: 8080
   postmortem:
     labels:

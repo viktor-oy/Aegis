@@ -21,11 +21,12 @@ export AEGIS_DEBUG
 
 .PHONY: help lint test test-unit test-intg tilt-infra-up proto docs-check tf-init tf-up tf-down dev-up init-kafka \
 	agent-builder agent-proto agent-build agent-test agent-asan agent-tsan agent-tidy agent-fuzz agent-bench \
-	agent-format agent-format-check
+	agent-format agent-format-check agent-image tilt-gpu-mock-up gpu-mock-ctl
 
 help:
 	@printf '%s\n' "Aegis targets: lint test test-unit test-intg test-agent test-control-plane test-composer test-sink dev-up tilt-infra-up proto docs-check init-kafka scenario"
-	@printf '%s\n' "C++ agent:     agent-build agent-test agent-asan agent-tsan agent-tidy agent-fuzz agent-bench agent-proto agent-format"
+	@printf '%s\n' "C++ agent:     agent-build agent-test agent-asan agent-tsan agent-tidy agent-fuzz agent-bench agent-proto agent-format agent-image"
+	@printf '%s\n' "GPU mock:      tilt-gpu-mock-up gpu-mock-ctl ARGS='fail --gpu 0 --mode lost'"
 
 
 # ==========================================
@@ -206,6 +207,30 @@ agent-format: $(AGENT_BUILDER_DEP)
 
 agent-format-check: $(AGENT_BUILDER_DEP)
 	$(AGENT_RUN) sh -c 'find src tests bench -name "*.cc" -o -name "*.h" | xargs clang-format --dry-run --Werror'
+
+agent-image:
+	docker build -f $(AGENT_DIR)/Dockerfile -t aegis-agent:dev .
+
+
+# ==========================================
+# === GPU MOCK (nvml-mock) =================
+# ==========================================
+# agents on nvml-mock GPUs (profile in infra/helm/aegis/files/gpu-mock). faults:
+#   make gpu-mock-ctl ARGS="fail --gpu 0 --mode lost"
+#   make gpu-mock-ctl ARGS="temp --gpu 3 95"
+#   make gpu-mock-ctl ARGS="fail --gpu 1 --mode ecc_uncorrectable --after-calls 1"
+#   make gpu-mock-ctl ARGS="reset --gpu all"
+GPU_MOCK_CONTEXT ?= kind-aegis
+GPU_MOCK_POD ?=
+
+tilt-gpu-mock-up:
+	AEGIS_KUSTOMIZE_OVERLAY=infra/kustomize/overlays/gpu-mock tilt up --context $(GPU_MOCK_CONTEXT)
+
+gpu-mock-ctl:
+	@pod="$(GPU_MOCK_POD)"; \
+	if [ -z "$$pod" ]; then pod=$$(mise exec -- kubectl --context $(GPU_MOCK_CONTEXT) -n aegis-system get pods \
+		-l app.kubernetes.io/component=agent -o jsonpath='{.items[0].metadata.name}'); fi; \
+	mise exec -- kubectl --context $(GPU_MOCK_CONTEXT) -n aegis-system exec $$pod -c gpu-mock-ctl -- nvml-mock-ctl $(ARGS)
 
 
 # ==========================================

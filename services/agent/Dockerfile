@@ -1,7 +1,10 @@
-# Context is the repo root: docker build -f services/agent/Dockerfile .
-# builder: toolchain + vcpkg (`make agent-*` runs here), deps: prebuilt C++ deps (slow, cached)
+# Context is the repo root (needs proto/ and contracts/): docker build -f services/agent/Dockerfile .
+# builder: toolchain + vcpkg (`make agent-*` runs here), deps: prebuilt C++ deps (slow, cached),
+# build: release binary, runtime: distroless, non-root
 
 ARG DEBIAN_IMAGE=debian:trixie-20261005-slim@sha256:a29215f6a35e51e22adffa17f89e9d2ef06214e64a2bad10d765c46aea49f11f
+ARG NVML_MOCK_IMAGE=ghcr.io/nvidia/nvml-mock:0.6.0@sha256:ef08b511cf20ea55f49fee7dcf2b97ec252d4107968e1c08dd450643e89b981d
+ARG RUNTIME_IMAGE=gcr.io/distroless/cc-debian13@sha256:08476c244888bfb425bae1ae4dd7c17f093e972aab8426883d97f3c6f280f7c1
 
 FROM ${DEBIAN_IMAGE} AS builder
 
@@ -48,6 +51,9 @@ RUN python3 -m venv /opt/aegis-py \
  && /opt/aegis-py/bin/pip check
 ENV PATH=/opt/aegis-py/bin:${PATH}
 
+# test-only: nvml-mock's libnvidia-ml.so and nvml-mock-ctl for the black-box tests, never in runtime
+FROM ${NVML_MOCK_IMAGE} AS nvml-mock
+
 # NVML/DCGM headers for the build, libdcgm (dlopen()ed) for runtime. DCGM 4.7 is the first with MIG diags
 FROM builder AS nvidia
 ARG TARGETARCH
@@ -88,6 +94,29 @@ RUN --mount=type=cache,target=/root/.cache/vcpkg \
  && chmod -R a+rX /opt/vcpkg_installed
 # CMakeLists.txt skips manifest installs when this is set
 ENV VCPKG_INSTALLED_DIR=/opt/vcpkg_installed
-# after the slow layer, so a header bump doesn't rebuild gRPC
+# after the slow layer, so a mock or header bump doesn't rebuild gRPC
+COPY --from=nvml-mock /usr/local/lib/libnvidia-ml.so.1 /opt/nvml-mock/lib/libnvidia-ml.so.1
+COPY --from=nvml-mock /usr/local/bin/nvml-mock-ctl /opt/nvml-mock/bin/nvml-mock-ctl
 # a default system include dir: no CMake include paths, and their warnings stay out of ours
 COPY --from=nvidia /out/include/ /usr/local/include/
+ENV AEGIS_TEST_NVML_MOCK_LIB=/opt/nvml-mock/lib/libnvidia-ml.so.1 \
+    AEGIS_TEST_NVML_MOCK_CTL=/opt/nvml-mock/bin/nvml-mock-ctl
+
+FROM deps AS build
+WORKDIR /src
+COPY proto/ proto/
+COPY contracts/ contracts/
+COPY services/agent/ services/agent/
+WORKDIR /src/services/agent
+RUN cmake --preset release \
+ && cmake --build --preset release \
+ && install -D -m 0755 out/build/release/aegis-agent /out/aegis-agent
+
+FROM ${RUNTIME_IMAGE} AS runtime
+COPY --from=nvidia /out/lib/ /usr/local/lib/aegis/
+COPY --from=build /out/aegis-agent /usr/local/bin/aegis-agent
+ENV AEGIS_DCGM_LIBRARY_PATH=/usr/local/lib/aegis/libdcgm.so.4
+USER 10001:10001
+EXPOSE 8080
+HEALTHCHECK --interval=15s --timeout=3s --start-period=10s CMD ["/usr/local/bin/aegis-agent", "--healthcheck"]
+ENTRYPOINT ["/usr/local/bin/aegis-agent"]

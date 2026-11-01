@@ -1,0 +1,22 @@
+# The local stack, with agents on nvml-mock GPUs (8x H100, MIG 2x 1g.10gb) instead of the
+# synthetic source. `make tilt-gpu-mock-up`; inject faults with `make gpu-mock-ctl ARGS=...`.
+apiVersion: builtin
+kind: HelmChartInflationGenerator
+metadata:
+  name: aegis
+name: aegis
+chartHome: ../../../helm
+releaseName: aegis
+namespace: aegis-system
+valuesFile: ../local/values-local.yaml
+valuesInline:
+  agent:
+    gpuMock:
+      enabled: true
+    gpuType:
+      vendor: "nvidia"
+      model: "H100"
+  composer:
+    # No model needed to see the whole pipeline; switch to live to try the real LLM.
+    inferenceMode: "simulated"
+includeCRDs: true

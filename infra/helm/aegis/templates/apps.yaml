@@ -1,4 +1,22 @@
 {{- if .Values.agent.enabled }}
+{{- $mock := .Values.agent.gpuMock }}
+{{- if $mock.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: aegis-agent-gpu-mock
+  namespace: {{ include "aegis.namespace" . }}
+  labels:
+    {{- include "aegis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: agent
+data:
+  # nvml-mock's own profile (see files/gpu-mock/README.md): the GPUs exist only in here.
+  config.yaml: |
+    {{- .Files.Get "files/gpu-mock/config.yaml" | nindent 4 }}
+  mig-profiles.yaml: |
+    {{- .Files.Get "files/gpu-mock/mig-profiles.yaml" | nindent 4 }}
+---
+{{- end }}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -18,9 +36,35 @@ spec:
         {{- include "aegis.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: agent
     spec:
+      {{- with .Values.agent.runtimeClassName }}
+      # Real GPU nodes: the NVIDIA container runtime mounts libnvidia-ml.so into the pod, the same
+      # way dcgm-exporter gets it. No GPU is requested; the agent only reads.
+      runtimeClassName: {{ . | quote }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ .Values.agent.terminationGracePeriodSeconds | default 30 }}
       {{- if .Values.agent.podSecurityContext }}
       securityContext:
         {{- toYaml .Values.agent.podSecurityContext | nindent 8 }}
+      {{- end }}
+      {{- if $mock.enabled }}
+      initContainers:
+        # GPU-MOCK: take nvml-mock's libnvidia-ml.so out of its pinned image. The agent then runs
+        # the exact NVML code path it runs on real hardware.
+        - name: nvml-mock-lib
+          image: {{ required "agent.gpuMock.image is required" $mock.image | quote }}
+          command: ["sh", "-c", "mkdir -p /gpu-mock/lib && cp /usr/local/lib/libnvidia-ml.so.1 /gpu-mock/lib/"]
+          # Same uid as the agent: the agent and nvml-mock-ctl share the overrides file and its lock.
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: gpu-mock
+              mountPath: /gpu-mock
       {{- end }}
       containers:
         - name: aegis-agent
@@ -29,24 +73,109 @@ spec:
           env:
             - name: AEGIS_CP_BOOTSTRAP_URLS
               value: {{ .Values.agent.bootstrapUrls | default "aegis-control-plane:50051" | quote }}
-
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
             - name: NODE_NAME
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
+            # worker_id is the pod instance; node_id is where it runs. A rescheduled agent is a new
+            # worker on the same (or another) node, which is what an incident needs to say.
             - name: AEGIS_WORKER_ID
-              value: {{ .Values.agent.workerIdFormat | default "$(NODE_NAME)" | quote }}
+              value: {{ .Values.agent.workerIdFormat | default "$(POD_NAMESPACE)--$(POD_NAME)" | quote }}
+            - name: AEGIS_NODE_ID
+              value: "$(NODE_NAME)"
             - name: AEGIS_SIMULATION_MODE
               value: {{ .Values.agent.simulationMode | default "normal" | quote }}
             - name: AEGIS_TELEMETRY_DATA_SOURCE
-              value: {{ .Values.agent.telemetryDataSource | default "MOCK" | quote }}
+              value: {{ ternary "GPU-MOCK" (.Values.agent.telemetryDataSource | default "SYNTHETIC") $mock.enabled | quote }}
             - name: AEGIS_AGENT_API_PORT
               value: {{ .Values.agent.apiPort | default 8080 | quote }}
             - name: AEGIS_HEARTBEAT_INTERVAL_SECONDS
               value: {{ .Values.agent.heartbeatIntervalSeconds | default 5 | quote }}
+            {{- with .Values.agent.gpuType }}
+            {{- if .vendor }}
+            - name: AEGIS_GPU_VENDOR
+              value: {{ .vendor | quote }}
+            {{- end }}
+            {{- if .model }}
+            - name: AEGIS_GPU_MODEL
+              value: {{ .model | quote }}
+            {{- end }}
+            {{- if .driverVersion }}
+            - name: AEGIS_GPU_DRIVER_VERSION
+              value: {{ .driverVersion | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if .Values.agent.dcgmHostengine }}
+            - name: AEGIS_DCGM_HOSTENGINE_ADDR
+              value: {{ .Values.agent.dcgmHostengine | quote }}
+            {{- end }}
+            - name: AEGIS_SDC_ENABLED
+              value: {{ .Values.agent.sdc.enabled | default false | quote }}
+            {{- with .Values.agent.redactionKeySecret }}
+            {{- if .name }}
+            - name: AEGIS_REDACTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .name | quote }}
+                  key: {{ .key | default "key" | quote }}
+            {{- end }}
+            {{- end }}
+            {{- with .Values.agent.nvidiaVisibleDevices }}
+            - name: NVIDIA_VISIBLE_DEVICES
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if $mock.enabled }}
+            - name: AEGIS_NVML_LIBRARY_PATH
+              value: /gpu-mock/lib/libnvidia-ml.so.1
+            - name: MOCK_NVML_CONFIG
+              value: /etc/gpu-mock/config.yaml
+            - name: MOCK_MIG_PROFILES_CONFIG
+              value: /etc/gpu-mock/mig-profiles.yaml
+            - name: MOCK_NVML_OVERRIDES
+              value: /gpu-mock/overrides.yaml
+            {{- end }}
+            {{- with .Values.agent.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           ports:
             - containerPort: {{ .Values.agent.apiPort | default 8080 }}
               name: http
+          # /health is liveness (every agent thread still making progress), /ready is "this agent
+          # can do its job". A CP outage shows up in /ready as degraded but doesn't fail it.
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          {{- if $mock.enabled }}
+          volumeMounts:
+            - name: gpu-mock
+              mountPath: /gpu-mock
+            - name: gpu-mock-profile
+              mountPath: /etc/gpu-mock
+              readOnly: true
+          {{- end }}
           {{- if .Values.agent.resources }}
           resources:
             {{- toYaml .Values.agent.resources | nindent 12 }}
@@ -55,6 +184,45 @@ spec:
           securityContext:
             {{- toYaml .Values.agent.securityContext | nindent 12 }}
           {{- end }}
+        {{- if $mock.enabled }}
+        # nvml-mock-ctl lives here so `make gpu-mock-ctl` can inject faults (lost GPU, ECC, heat)
+        # into the same overrides file the agent's libnvidia-ml.so re-reads every second.
+        - name: gpu-mock-ctl
+          image: {{ $mock.image | quote }}
+          command: ["sleep", "infinity"]
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: MOCK_NVML_CONFIG
+              value: /etc/gpu-mock/config.yaml
+            - name: MOCK_MIG_PROFILES_CONFIG
+              value: /etc/gpu-mock/mig-profiles.yaml
+            - name: MOCK_NVML_OVERRIDES
+              value: /gpu-mock/overrides.yaml
+          volumeMounts:
+            - name: gpu-mock
+              mountPath: /gpu-mock
+            - name: gpu-mock-profile
+              mountPath: /etc/gpu-mock
+              readOnly: true
+          resources:
+            requests: {cpu: 5m, memory: 16Mi}
+            limits: {cpu: 50m, memory: 64Mi}
+        {{- end }}
+      {{- if $mock.enabled }}
+      volumes:
+        - name: gpu-mock
+          emptyDir: {}
+        - name: gpu-mock-profile
+          configMap:
+            name: aegis-agent-gpu-mock
+      {{- end }}
 {{- end }}
 ---
 {{- if .Values.composer.enabled }}
@@ -108,6 +276,8 @@ spec:
               value: {{ tpl (.Values.composer.postmortem.labels.incidentId | default "Incident ID") . | quote }}
             - name: POSTMORTEM_LABEL_EVENT_ID
               value: {{ tpl (.Values.composer.postmortem.labels.eventId | default "Event ID") . | quote }}
+            - name: AEGIS_COMPOSER_INFERENCE_MODE
+              value: {{ .Values.composer.inferenceMode | default "live" | quote }}
             - name: AEGIS_COMPOSER_SYS_ARCH_PROMPT
               value: ""
             - name: AEGIS_COMPOSER_FORMAT_PROMPT
