@@ -58,9 +58,10 @@ test-agent: test-agent-unit test-agent-intg
 test-agent-unit:
 	PYTHONPATH=.:gen/python python3 -m pytest $(PYTEST_FLAGS) tests/unit/agent
 
-test-agent-intg:
-	./tests/integration/testutils/ensure_test_infra.py
-	PYTHONPATH=.:gen/python python3 -m pytest $(PYTEST_FLAGS) tests/integration/agent
+# real binary vs a mock CP (SYNTHETIC + nvml-mock), no cluster needed
+test-agent-intg: agent-build
+	$(AGENT_RUN) sh -c 'cd $(AGENT_REPO) && PYTHONPATH=.:gen/python AEGIS_AGENT_BIN=$(AGENT_DIR)/out/build/debug/aegis-agent \
+		python -m pytest -o addopts="" -p no:cacheprovider $(PYTEST_FLAGS) -m integration tests/integration/agent'
 
 test-control-plane: test-control-plane-unit test-control-plane-intg
 
