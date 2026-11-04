@@ -31,7 +31,7 @@ dev = [
 [tool.ruff]
 line-length = 100
 target-version = "py313"
-src = ["services/agent", "services/composer", "tests"]
+src = ["services/composer", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM"]
@@ -39,7 +39,7 @@ select = ["E", "F", "I", "B", "UP", "SIM"]
 [tool.mypy]
 python_version = "3.13"
 strict = true
-packages = ["services.agent", "services.composer"]
+packages = ["services.composer"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

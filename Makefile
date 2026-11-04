@@ -35,7 +35,7 @@ help:
 
 lint: agent-format-check
 	ruff check services tests
-	mypy services/agent services/composer
+	mypy services/composer
 	golangci-lint run ./services/... ./tests/...
 
 test: test-agent test-control-plane test-composer test-sink
@@ -55,8 +55,7 @@ test-composer-intg:
 
 test-agent: test-agent-unit test-agent-intg
 
-test-agent-unit:
-	PYTHONPATH=.:gen/python python3 -m pytest $(PYTEST_FLAGS) tests/unit/agent
+test-agent-unit: agent-test
 
 # real binary vs a mock CP (SYNTHETIC + nvml-mock), no cluster needed
 test-agent-intg: agent-build
