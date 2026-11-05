@@ -46,17 +46,25 @@ Every event published to any Aegis Kafka topic uses this envelope:
 **Published by**: Go Control Plane  
 **Partitions**: 12 | **Retention**: 7 days
 
-Emitted when the CP confirms ownership, acquires the Redis incident lock,
+Emitted when the CP confirms ownership, acquires the Etcd incident lock,
 and transitions the worker to `SUSPECTED`.
 
 **Payload**:
 ```json
 {
   "reason":       "<human-readable detection reason>",
-  "failure_type": "missed_heartbeat | gpu_overheat | vram_pressure | ecc_burst | model_unhealthy | latency_spike | synthetic_failure",
-  "severity":     "warning | critical"
+  "failure_type": "missed_heartbeat | gpu_overheat | vram_pressure | ecc_burst | model_unhealthy | latency_spike | synthetic_failure | gpu_lost | silent_data_corruption",
+  "severity":     "warning | critical",
+  "node_id":      "<kubernetes node>",
+  "gpu":          { "index": 1, "uuid": "GPU-...", "pci_bus_id": "...", "mig_uuids": ["MIG-..."] },
+  "gpus":         [ { "index": 0, "uuid": "GPU-...", "health": "OK", "temperature_celsius": 64, ... } ],
+  "sdc_results":  [ { "gpu_uuid": "GPU-...", "test": "diagnostic", "verdict": "FAIL", "error_codes": ["DCGM_FR_FAULTY_MEMORY"], "consecutive_failures_by_code": {"DCGM_FR_FAULTY_MEMORY": 2}, ... } ]
 }
 ```
+
+`node_id` and `gpu` are what a Kubernetes controller needs to cordon the node or taint the GPU.
+`gpu` is `null` for worker-level failures (missed heartbeat, model server, synthetic). This
+event carries no artifacts on purpose: it is the alerting event and stays small.
 
 ---
 
@@ -89,17 +97,35 @@ diagnostic bundle whether complete or unavailable.
 ```json
 {
   "diagnostic_status": "complete | partial | unavailable",
-  "diagnostics": {
-    "telemetry_window": [...],
-    "logs":             [...],
-    "failure_indicators": { ... },
-    "gpu_health":        { ... },
-    "model_health":      { ... },
-    "agent_health":      { ... },
-    "suspected_cause":   "<string>"
-  }
+  "diagnostics":       { ... },
+  "reason":            "<detection reason>",
+  "failure_type":      "<failure type>",
+  "severity":          "warning | critical",
+  "node_id":           "<kubernetes node>",
+  "gpu":               { ... },
+  "gpus":              [ ... ],
+  "sdc_results":       [ ... ],
+  "artifacts": [
+    {
+      "kind":                "GPU_STATE_DUMP | XID_LOG | SDC_REPORT | STACKTRACE",
+      "gpu_uuid":            "GPU-...",
+      "source":              "nvml | nvml-events | dcgm-4.7.0 | synthetic",
+      "summary":             "<= 2 KiB, deterministic",
+      "content":             "<= 16 KiB, sanitized on the node",
+      "content_sha256":      "<hex>",
+      "original_size_bytes": 1234,
+      "truncated":           false,
+      "redaction_counts":    { "email": 1 }
+    }
+  ]
 }
 ```
+
+`diagnostics` is the `TriggerDiagnostics` bundle; until that RPC is implemented it is the CP's
+`partial` placeholder. The GPU state the postmortem needs arrives in `artifacts`, which the CP
+caches per worker from telemetry (latest artifact of each kind and GPU). An incident about one GPU
+gets that GPU's artifacts plus the worker-level ones (`XID_LOG`, `STACKTRACE`, no `gpu_uuid`); one
+without a GPU (`missed_heartbeat`) gets all of them.
 
 ---
 
@@ -111,10 +137,9 @@ diagnostic bundle whether complete or unavailable.
 Emitted after diagnostics are collected. Triggers the Python Composer to
 generate a Markdown postmortem.
 
-**Payload**:
+**Payload**: the same fields as `aegis.diagnostics.collected`, plus:
 ```json
 {
-  "diagnostic_status": "complete | partial | unavailable",
   "postmortem_format": "default"
 }
 ```
@@ -130,7 +155,10 @@ before the Composer picks up the event.
 **Partitions**: 12 | **Retention**: 14 days
 
 Emitted after the Composer validates and publishes the AI-generated Markdown
-postmortem.
+postmortem. The Markdown ends with `## Appendix: Diagnostic Artifacts`, holding the exact
+sanitized artifact content; `payload.metadata` also carries `artifacts_appended`,
+`artifact_echo_removed` (copies the model wrote itself and the Composer removed) and
+`redactions` (`{"prompt": n, "appendix": n}` hits of the pre-LLM redaction guard).
 
 **Payload**:
 ```json

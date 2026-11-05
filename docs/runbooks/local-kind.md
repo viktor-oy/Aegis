@@ -4,7 +4,7 @@
 2. Create a local cluster:
 
    ```sh
-   make kind-up
+   make tf-up
    ```
 
 3. Start Tilt:
@@ -20,7 +20,9 @@
    kubectl -n aegis-system logs deploy/aegis-control-plane
    ```
 
-5. Trigger a synthetic failure by setting the Agent simulator mode to `overheat`, `vram_pressure`, `ecc_burst`, `latency_spike`, or `model_crash`.
+5. Trigger a failure.
+   - Default stack (`SYNTHETIC` agents): set the agent simulation mode to `overheat`, `vram_pressure`, `ecc_burst`, `latency_spike`, `model_crash` or `sdc` (`POST /simulate` on the agent's admin port, or `agent.simulationMode` in the values).
+   - Simulated GPUs: start with `make tilt-gpu-mock-up` instead of `tilt up`, then inject faults with nvml-mock's own CLI, e.g. `make gpu-mock-ctl ARGS="fail --gpu 0 --mode lost"` or `make gpu-mock-ctl ARGS="temp --gpu 3 95"`.
 
 6. Inspect artifacts:
 
