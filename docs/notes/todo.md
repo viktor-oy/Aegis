@@ -1,3 +1,11 @@
+SCENARIO RUNNER (C++ agent follow-ups; runner was not touched by the rewrite)
+=====
+- [ ] map worker_id to `<namespace>--<pod>` (runner.py ~L284-293 still maps pod -> spec.nodeName, which was the old Python agent's worker_id)
+- [ ] add `sdc` (POST /simulate, SYNTHETIC agents; needs AEGIS_SDC_INTERVAL_SECONDS/AEGIS_SDC_IDLE_WINDOW_SECONDS small) and `gpu_lost` scenarios
+- [ ] GPU-MOCK scenarios: drive GPU faults with nvml-mock-ctl (`kubectl exec <agent-pod> -c gpu-mock-ctl -- nvml-mock-ctl fail --gpu 0 --mode lost`) instead of /simulate; /simulate rejects GPU modes when the data source is GPU-MOCK
+- [ ] say AEGIS_TELEMETRY_DATA_SOURCE=SYNTHETIC instead of the deprecated MOCK alias
+- [ ] the agent admin API now serves /ready as well; the runner's readiness polling can use it
+
 
 *****- Readme: common issues and troubleshooting guide. Also arrange rough-board
 
@@ -38,16 +46,37 @@
 *****http endpoints in readme
 
 FUTURE TODO
+=====
+- opt-in AEGIS_CRASH_DUMP_DIR for real stack traces: a read-only hostPath a cooperating runtime writes to (Python faulthandler, NCCL flight recorder, CUDA coredump summaries), polled by the collector. Conflicts with the "AI runtimes are black boxes" rule, so opt-in only; weigh against the k8s controller passing the crashed container's termination message / previous logs.
+- agent boot id + sequence number in AgentTelemetry: timestamps are strictly increasing per process now, but a crash-restart reusing the same AEGIS_WORKER_ID override after an NTP step can still look stale to the CP until the clock catches up (pod-instance ids don't hit this).
+- HandleDetection: re-read the FSM state after AcquireFSMLock (double-checked locking). The pre-lock read is a TOCTOU; mostly harmless because the lock is a try-lock, but a goroutine stalled between its read and the lock for a whole incident flow writes a false corrupt-FSM marker.
+- CP: evict tracker entries and windows for workers this replica no longer owns.
+- agent: model-server probe for GPU/GPU-MOCK (health, latency, queue depth). The fields are optional so the CP rules skip them today.
+- agent: redirect-loop guard (two CPs with briefly different rings can bounce an agent back and forth with no backoff).
+- CP: configurable rule thresholds; per-GPU thermal threshold from the NVML slowdown temperature (in the state dump) instead of a flat 85C.
+- CP: standalone XID rule (XID 13/31/43/79...); today XIDs only corroborate SDC and drive gpu_lost.
+- incident payload: deterministic recommended_action (none/investigate/drain_node/quarantine_gpu) for the k8s controller.
+- SDC on busy GPUs: CP directive to run/rerun an SDC scan on demand, triggered by the k8s controller during a maintenance drain (busy GPUs are never idle long enough today).
+- agent: AMD provider (amdsmi) behind the same GpuProvider interface; AEGIS_GPU_VENDOR=amd exits 78 for now.
+- Kafka consumers that start before their topics have partitions never get any (seen on a fresh `make tilt-gpu-mock-up`: aegis-cp-fsm-group and aegis-sink-workers were Stable with members but no assignments, so postmortems sat in aegis.postmortem.generated until the CP and sink pods were restarted). kafka-go only re-reads partitions with `WatchPartitionChanges`; set it on the FSM and sink readers, or gate their start on the topics existing.
+- CP intg: TestIntegration_Incident_FSMOutOfOrderDeferral fails when the whole incident package runs (passes alone; same at 18fc115, so it predates the C++ agent work). Early DELIVERED event never shows up as deferred, or GENERATED never fast-forwards: probably a consumer group / etcd prefix left over by an earlier test in the package.
+- CP autoremediation & k8s controller/op
+- validate app services are not bound to k8s e.g. using kubectl transitively or not
+
+- at identifier instead of now
+
 - ensure local infra starts and works
 - CORRUPT_FSM log: print all important details
 - confirm retry, dlq mechanics
 - validate cp.windows[workerID] objects, it does not seem to be used yet and it keep adding objects which can lead to memory leak
+  > assessment (C++ agent rewrite): windows are used (sustained rules, per-worker artifact cache). They are deleted on missed-heartbeat expiry and now also on a graceful SHUTTING_DOWN, with a tracker tombstone so a late sample can't recreate one. Still leaks for workers whose ownership moved to another CP replica (no eviction on ownership loss) -> see FUTURE TODO.
 - todo: postmortem gen thunderingherd due to multiple related GPU(can be virtual) failures. 
 Normally agent running as daemonset signifies GPU failure events will not be correlated, but this is not true 
 considering the underlying GPU to node configurations e.g. The "MIG" (Multi-Instance GPU) Scenario OR multiple 
 GPUs sharing the same cooling fan. Also multiple agents being unreachable at once maybe due to undelying k8s issue, 
 but aegis should be k8s agnostic
 - postmortem coalescing maybe by virtual and physical GPU ID and node ID, multiple errorType of same worker, or more...
+  > assessment: rules now run per GPU and incidents carry node_id + gpu {uuid, pci_bus_id, mig_uuids}, but FSM keys are still worker:failure_type, so a second GPU with the same failure on the same worker is deduplicated into the first incident (its GPU is not named). Coalescing/fan-out by GPU is still open.
 - Telemetry Snapshot (The Lead-Up)
 A brief table or summary of the metrics exactly before the crash. Elite teams don't just want to know it crashed; they want to see the slope.
 - ensure sections a pre-fix postmortem should contain according to industry standard used by elite teams, is followed
@@ -63,6 +92,7 @@ CLASSIFY
 
 ////// - refactor sink service to use two in-process Kafka consumer instances with separate group IDs (e.g., `aegis-sink-file` and `aegis-sink-email`) instead of a composite program loop over sink adapters. Weakness of current program loop: a failure or timeout in an external dependency (like SMTP email) prevents clean offset commitment, causing duplicate file sink writes on retry and coupling independent destinations into a single failure domain.
 - tracker saves an array of workers and also has a priority queue containing worker info. This seems too stateful and could contain stale worker data because k8s could restart worker(deamonsets) with a different podname at anytime and the tracker will not know. This can cause unnecessary missed heartbeat events/fsm for deliberately(manually or by k8s) deleted pods. Hashring is safe from this, because it does not store workerID, it only stores CP data and it constantly rebuilds the hashring with redis leases refreshed by CP. Redirect could be watched to purge those states but that might not be enough
+  > assessment: with worker_id = pod instance this got worse (every rollout retires IDs). Fixed for graceful exits: the agent sends lifecycle=SHUTTING_DOWN on SIGTERM and the CP Forget()s the worker with a tombstone (late samples received before the goodbye are ignored). Still open: crash-deleted pods (one missed_heartbeat each, which is correct, then the entry stays SUSPECTED forever) and entries a CP keeps after losing ownership of a worker.
 - IMPORTANT: consistent hash type?
 - FSM versioning. Also acts as a more rigid approach to detecting stale events.
 - tombstone feature in composer and sink to avoid those services processing staleevents and sending obsolete notification. But without concepts(e.g. FSM) from CP bleeding into those services i.e. they should know little and avoid being too stateful.
@@ -108,6 +138,7 @@ CLASSIFY
 - should sink delivery.Worker.seen map be replaced with redis?
 - NOTE: SRE-CLI fixing an FSM that has unprocessed kafka msg will cause that msg to become orphaned stray msg. A similar event(from agent) can trigger an identical kafka msg(workerID+errType), hence two msgs exists increasing the likelihood of FSM corruption. This should be tackled(maybe FSM idempotence)
 - implement TriggerDiagnostics in agent and let CP actually call it
+  > assessment: when this lands, move HandleDetection off the ingest workers (bounded incident executor, serialized per worker). It runs synchronously inside ProcessOne today, which is fine while diagnostics is a local stub, but a real RPC to the agent would stall ingest and turn into ResourceExhausted for every agent. GPU state already reaches the CP via AgentTelemetry.artifacts in the meantime.
 - move main to /cmd
 - fsm(including matrix) versioning for backward compactibility with active FSM after aegis is upgraded
 - track.Observe need some cleanup, it always set WorkerHealthy while the agent might even be in a bad state
@@ -175,6 +206,7 @@ CLASSIFY
 - add to todo: ensure all intg tests using binary blackbox approach or load unparameterized boostrap code
 - todo: use Otel
 - todo: ensure proper use of corrID generated by gpu collector
+  > assessment: the C++ agent sends `<worker>-<seq>` (or the /simulate forced id). Missed-heartbeat incidents still get `corr-sys-<nanos>`: ExpireHeartbeats passes "" to MissedHeartbeat, breaking the chain back to the agent's last sample. Fix: keep the last correlation id in the tracker/window and pass it.
 - avoid hardcoding config fields in intg e.g. kafka topics
 - all kubectl cmd should(maybe optional for tilefiles due to allow_contexts method call ) explicitly specify context for disaster prevention
 - improve scnerio runner with observability stack and query engines
@@ -193,6 +225,7 @@ CLASSIFY
 
 - is heap not enough to store worker state?
 - cant UpdateRing currentRing locking be replaced with channels
+  > assessment: the real problem was ExpireHeartbeats reading cp.ring without the lock (data race, caught by a -race test) and is fixed by using currentRing(). A mutex around a pointer swap is the simplest correct thing here; channels would add a goroutine without buying anything.
 - test coverage tool
 - use helmCharts field
 - remove tiltinfra run from all intg test to remove complexity, it should be started manually before running the test.

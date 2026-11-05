@@ -2,7 +2,7 @@
 
 ## Overview
 
-Aegis is a watchdog control plane for your GPU/AI infra. It sits completely out-of-band so it never bottlenecks your actual inference requests. Python agents sit on the GPU workers streaming heartbeats and telemetry to a Go control plane. The Go backend handles all the heavy lifting: sharding, deterministic failure detection, acquiring Etcd locks, and publishing incident events to Kafka. Finally, a downstream Composer service spits out a neat postmortem and hands it to sink workers for delivery.
+Aegis is a watchdog control plane for your GPU/AI infra. It sits completely out-of-band so it never bottlenecks your actual inference requests. A C++ agent sits on every GPU node, reads the GPUs through NVML, and streams heartbeats, per-GPU telemetry and sanitized GPU artifacts to a Go control plane. The Go backend handles all the heavy lifting: sharding, deterministic failure detection, acquiring Etcd locks, and publishing incident events to Kafka. Finally, a downstream Composer service spits out a neat postmortem and hands it to sink workers for delivery.
 
 We treat inference servers (vLLM, KServe, Triton), file paths, and Email SMTP as external, black-box systems. Aegis integrates with them through narrow adapters. The golden rule: we never let a flaky AI endpoint dictate whether a worker is actually dead.
 
@@ -12,7 +12,7 @@ AI infra is messy. GPUs overheat, VRAM blows up, model servers crash, and networ
 
 ## Architecture Summary
 
-- Python Agents lock onto stable `worker_id`s (tracked by the Control Plane using their fully qualified Kubernetes identifiers, e.g., `namespace--podname`) and connect to the Control Plane (CP) via bootstrap URLs.
+- Agents identify as `worker_id` = the agent pod (`<namespace>--<pod>`), plus `node_id` (the Kubernetes node) and the GPU UUIDs (physical `GPU-...`, MIG `MIG-...`, vGPU), and connect to the Control Plane (CP) via bootstrap URLs.
 - The Go CPs register themselves in Etcd and build a shared, in-memory consistent hash ring.
 - If an agent hits the wrong CP, the CP simply returns a network redirect hint to the rightful owner.
 - Worker state follows a strict state machine: `HEALTHY -> SUSPECTED -> DIAGNOSTICS_TRIGGERED -> DIAGNOSTICS_COLLECTED -> POSTMORTEM_REQUESTED -> POSTMORTEM_GENERATED -> DELIVERY_IN_PROGRESS -> DELIVERED/DELIVERY_FAILED -> RESOLVED`.
@@ -154,7 +154,7 @@ make tf-kill-all         # Forcefully kills ALL clusters
 > 
 > *Do NOT* attempt to "fix" this by lowering the Kafka heap limit (e.g. to `512m`). If you restrict Kafka's heap too aggressively, the JVM will churn CPU running Garbage Collection (GC). This CPU spike will cause the Kubernetes `pgrep -f kafka` liveness probes to time out, resulting in Kafka pods continuously crash-looping with `Exit Code 1` (Graceful Shutdown Timeout) due to CPU starvation, drastically slowing down integration tests. Leave the default `1024m` heap alone unless you are explicitly scaling up the container limits!
 
-Tilt applies the Helm/Kustomize artifacts. We use live update rules so your Python tweaks sync instantly without full image rebuilds, Go changes only recompile the affected binary, and stateful infra doesn't constantly reboot on app edits. `Tiltfile.infra` handles the heavy backing services (Kafka, Etcd) and can be spun up independently for integration testing.
+Tilt applies the Helm/Kustomize artifacts. We use live update rules so your Python (Composer) tweaks sync instantly without full image rebuilds, Go changes only recompile the affected binary, the C++ agent is a normal image rebuild (its gRPC layer stays cached), and stateful infra doesn't constantly reboot on app edits. `Tiltfile.infra` handles the heavy backing services (Kafka, Etcd) and can be spun up independently for integration testing.
 
 > [!NOTE]
 > **Tiltfile Context Overrides & Port Collision Avoidance**
@@ -176,13 +176,20 @@ Tilt applies the Helm/Kustomize artifacts. We use live update rules so your Pyth
 ## Services
 
 - `aegis-control-plane`: The Go brains. Handles ownership, ingestion, failure detection, incident locks, diagnostics, and Kafka publication. Configured via `AEGIS_CP_ADDRESS`, `AEGIS_GRPC_ADDRESS`, `AEGIS_REDIS_ADDR`, `AEGIS_KAFKA_BROKERS`, `AEGIS_MEMBERSHIP_INTERVAL`, `AEGIS_FSM_GROUP_ID`, and `AEGIS_GRPC_MAX_MSG_SIZE` (in bytes, for accepting large diagnostic payloads). It fully supports multicore telemetry consumption.
-- `aegis-agent`: The Python GPU/AI worker monitor. We packed it with synthetic failure modes, a diagnostics buffer, and a local FastAPI Swagger UI so you can test API endpoints directly.
-- `aegis-composer`: The Postmortem Composer (Python, FastAPI, Kafka). It grabs diagnostics, formats them via an OpenAI-compatible endpoint, validates the Markdown, and throws the generated postmortem back into Kafka. Also exposes a synchronous API endpoint for quick testing.
+- `aegis-agent`: The C++ GPU worker agent (one per GPU node). Real GPUs via NVML, simulated ones via NVIDIA's nvml-mock, idle-time silent-data-corruption tests via DCGM, sanitized GPU state dumps and stack traces. See [GPU Agent (C++)](#gpu-agent-c) below.
+- `aegis-composer`: The Postmortem Composer (Python, FastAPI, Kafka). It grabs diagnostics, formats them via an OpenAI-compatible endpoint, validates the Markdown, appends the exact sanitized GPU artifacts as an appendix, and throws the generated postmortem back into Kafka. Also exposes a synchronous API endpoint for quick testing.
 
 #### Composer Configuration
 - `AEGIS_COMPOSER_GROUP_ID`: Kafka consumer group for Composer.
 - `AEGIS_COMPOSER_INPUT_TOPIC`: Kafka topic Composer consumes diagnostics from.
 - `AEGIS_COMPOSER_OUTPUT_TOPIC`: Kafka topic Composer publishes postmortems to.
+- `AEGIS_COMPOSER_INFERENCE_MODE`: `live` (default, the OpenAI-compatible endpoint) or `simulated` (a deterministic stand-in, no model needed). `AEGIS_COMPOSER_SIM_LATENCY_MS` and `AEGIS_COMPOSER_SIM_FAILURE=none|error|invalid_markdown|echo_artifacts` exercise the slow and unhappy paths. `make test-composer-intg` runs the Kafka round trip both ways: against the in-cluster model, and simulated with `echo_artifacts` (no model needed) to check the appendix, the echo stripping and the redaction guard.
+- `AEGIS_COMPOSER_ARTIFACT_INLINE_LIMIT`: artifacts up to this many bytes (default `4096`) go into the prompt whole; bigger ones go in as their summary.
+- `AEGIS_REDACTION_PATTERNS`: path to the redaction rules (default `contracts/redaction/patterns.json`, the same file the agent compiles in).
+
+> [!NOTE]
+> **GPU artifacts: in the prompt for reasoning, in the postmortem for evidence**
+> The prompt gets a "GPU STATE CONTEXT (reference only)" block (affected GPU, artifact summaries, small artifacts inline) and is told not to reproduce any of it. After generation the Composer strips any copy the model wrote anyway (an appendix-like section, a fenced block mostly made of artifact lines, a run of verbatim lines), validates the body, and only then appends `## Appendix: Diagnostic Artifacts` with the exact content. The prompt and the appendix both go through a last redaction pass first: the LLM endpoint is where data actually leaves the cluster, so the Composer doesn't trust that every producer scrubbed correctly.
 
 > [!TIP]
 > **Composer Resiliency (No-Crash Guarantees)**
@@ -198,6 +205,78 @@ Alternatively, you can volume mount your custom markdown files directly into the
 - `aegis-sink`: The Go Kafka consumer that handles the final delivery of postmortems to File systems and Email.
   - **Email Sink Config**: `AEGIS_EMAIL_SINK_ENABLED`, `AEGIS_SMTP_HOST`, `AEGIS_SMTP_PORT`, `AEGIS_SMTP_USER`, `AEGIS_SMTP_PASS`, `AEGIS_SMTP_TO`, `AEGIS_SMTP_FROM`.
 - `mock-slack`: A dummy webhook receiver we use for local testing (not for production).
+
+## GPU Agent (C++)
+
+`services/agent` is C++20, one pod per GPU node (DaemonSet). It measures and reports; it never decides that something is an incident. That's the Control Plane's job, for SDC included.
+
+### Data sources (`AEGIS_TELEMETRY_DATA_SOURCE`)
+
+| Value | GPUs come from | Use it for |
+|---|---|---|
+| `GPU` | the real driver (`libnvidia-ml.so`, optionally a DCGM nv-hostengine) | GPU nodes |
+| `GPU-MOCK` | NVIDIA's [nvml-mock](https://github.com/NVIDIA/k8s-test-infra) `libnvidia-ml.so` and a profile (8x H100, MIG 2x 1g.10gb). Same agent code path as `GPU`; faults come from `nvml-mock-ctl` | kind, black-box tests |
+| `SYNTHETIC` (default; `MOCK` still accepted) | a small port of the old Python synthetic collector | fast tests, the scenario runner, machines without GPU tooling |
+
+`GPU` refuses to start if `MOCK_NVML_CONFIG` is set (that's nvml-mock), and `GPU-MOCK` refuses to start without it, so simulated data can't pass for real data. Neither ever falls back to `SYNTHETIC`.
+
+### Identity and GPU type
+
+- `AEGIS_WORKER_ID` (required): Helm sets it to `$(POD_NAMESPACE)--$(POD_NAME)`. Lowercase DNS characters only: a `:` would split the CP's etcd keys.
+- `AEGIS_NODE_ID` (required): `$(NODE_NAME)`.
+- `AEGIS_GPU_VENDOR`, `AEGIS_GPU_MODEL`, `AEGIS_GPU_DRIVER_VERSION` (optional): pick the provider and are checked against what the driver reports (model is a case-insensitive substring, driver an exact or prefix match). Unset means autodetect. A mismatch, an unsupported vendor (`amd` for now) or no detectable GPU exits with `78` (EX_CONFIG) and a log line saying why.
+
+Every sample carries all GPUs: index, `GPU-` UUID, PCI bus ID, MIG instances (`MIG-` UUID, GI/CI, profile), vGPU instances, health (`LOST` when it falls off the bus), utilization, memory, temperature, power, throttle reasons, volatile ECC counters, row-remap state and the XIDs seen since the last sample. Board serials and process names are HMAC-pseudonymized with `AEGIS_REDACTION_KEY`.
+
+### Silent data corruption
+
+- **Agent:** runs DCGM's `diagnostic` test (sustained GEMM, every result checked) through `AEGIS_DCGM_HOSTENGINE_ADDR`, and reports the verdict, the `DCGM_FR_*` codes and how many runs in a row each code has failed.
+- **Agent scheduling:** a GPU is only tested when it's idle (no compute processes, under 5% utilization for 5 minutes), every 24h ±10% so a DaemonSet doesn't test every GPU at once, for 60s. Tunable with `AEGIS_SDC_ENABLED`, `AEGIS_SDC_INTERVAL_SECONDS`, `AEGIS_SDC_JITTER`, `AEGIS_SDC_TEST_DURATION_SECONDS`, `AEGIS_SDC_IDLE_UTILIZATION`, `AEGIS_SDC_IDLE_WINDOW_SECONDS`.
+- **Control Plane:** `silent_data_corruption` (critical) fires when an integrity code (`DCGM_FR_FAULTY_MEMORY`, `DCGM_FR_MEMORY_MISMATCH`, `DCGM_FR_NAN_VALUE`, `DCGM_FR_L1TAG_MISCOMPARE`) failed twice in a row, or once with uncorrected ECC growth, a row-remap failure or a memory XID (48/63/64/94/95) on the same GPU. "Reproduce before you quarantine", as Meta describes in *Detecting Silent Data Corruptions in the Wild*.
+- No hostengine (or `GPU-MOCK`: DCGM diagnostics need a real CUDA device) just means no SDC tests, reported in `/ready`. The agent retries the hostengine once a minute, so starting before the GPU Operator's DCGM pod is fine. `SYNTHETIC` has an `sdc` mode for exercising the whole path.
+
+### Artifacts and sanitization
+
+The agent captures GPU state dumps (from NVML), XID logs, SDC reports and, in `SYNTHETIC` `model_crash`, a stack trace. Each one is UTF-8 repaired, stripped of ANSI/control characters, run through the redaction rules, capped at 512 bytes per line, summarized and hashed. It's only sent when it changes, plus once on every new stream, so a new owner CP after a redirect still gets it. The rules live in one place, [`contracts/redaction/patterns.json`](contracts/redaction/patterns.json): the agent compiles them in (RE2), the Composer loads them (Python `re`), and both run [`vectors.json`](contracts/redaction/vectors.json) in their tests.
+
+### Health
+
+- `GET /health` (liveness): every agent thread ticks a heartbeat; 503 if one stalls for more than 3 periods (a long DCGM test declares itself busy first).
+- `GET /ready`: identity, GPU provider, a recent sample, admin API. A missing Control Plane shows as `degraded` but stays ready; gating rollouts on the CP would turn a CP outage into an agent outage.
+- `GET /diagnostics/buffer` and `POST /simulate` keep the Python agent's contract. `/simulate` takes GPU faults only in `SYNTHETIC`; in `GPU-MOCK` only agent-process modes (`missed_heartbeat`, `freeze`, `network_partition`, `restart`), and in `GPU` it doesn't exist.
+
+### Building and testing
+
+```sh
+make agent-build agent-test     # debug build + unit tests (GoogleTest)
+make test-agent-intg            # black-box: the binary vs a mock CP, SYNTHETIC and GPU-MOCK
+make agent-asan agent-tsan      # sanitizer presets
+make agent-tidy agent-fuzz      # clang-tidy, 60s libFuzzer per target (FUZZ_SECONDS)
+make agent-bench agent-format agent-image agent-proto
+```
+
+All of these run in the pinned builder image (`services/agent/Dockerfile`, target `deps`) with the repo mounted, so any machine with Docker gets the same compiler and dependencies. `AGENT_NATIVE=1` uses the host toolchain instead (cmake and ninja from mise; `mise run vcpkg-bootstrap`).
+
+### GPU-MOCK locally
+
+```sh
+make tilt-gpu-mock-up                                  # local stack, agents on nvml-mock GPUs
+make gpu-mock-ctl ARGS="fail --gpu 0 --mode lost"      # -> gpu_lost incident
+make gpu-mock-ctl ARGS="temp --gpu 3 95"               # -> gpu_overheat after 3 samples
+make gpu-mock-ctl ARGS="reset --gpu all"
+```
+
+### Engineering judgements
+
+1. **dlopen, not link.** NVML and DCGM are loaded at runtime through function tables. One binary runs on real drivers and on nvml-mock, a missing symbol means "capability absent" rather than a crash, and the tests swap in fake tables.
+2. **GPU-MOCK without nvml-mock's node agent.** nvml-mock can inject its library node-wide through NRI/CDI, but that depends on containerd NRI and its device-plugin machinery, none of which a read-only monitoring pod needs. The chart instead copies `libnvidia-ml.so.1` out of the pinned `ghcr.io/nvidia/nvml-mock:0.6.0` image in an initContainer, mounts the profile from a ConfigMap (`infra/helm/aegis/files/gpu-mock`, rendered by nvml-mock's own chart), and runs `nvml-mock-ctl` in a sidecar that writes the overrides file the library re-reads every second. Every GPU value still comes from nvml-mock; the agent can't tell the difference.
+3. **Builder image with prebuilt dependencies.** vcpkg (tag `2026.07.29`) builds gRPC, protobuf and friends once, into the `deps` layer, with one release-only triplet used as both host and target (`services/agent/cmake/triplets`). The first `make agent-build` is slow (tens of minutes); every preset after that reuses the layer. CMake 4.4.4 comes from Kitware's tarball because vcpkg at that tag needs CMake 4 and Debian trixie ships 3.31. apt is pinned to a `snapshot.debian.org` date.
+4. **The official `nvml.h`.** It's vendored from NVIDIA's CUDA redist (13.4.92). go-nvml ships a modified copy that wraps every handle in a struct for cgo.
+5. **Strictly increasing timestamps.** The CP treats the agent timestamp as a sequence number and drops anything not newer than the last sample. NTP stepping the agent clock back used to silently drop samples until the clock caught up. The agent now never emits a timestamp that isn't at least 1µs past the previous one.
+6. **512-byte line cap.** It keeps hostile input in check and keeps the email sink under SMTP's 998-character line limit without touching the sink.
+7. **TSan runs with ASLR off.** On 6.x kernels ThreadSanitizer dies with "unexpected memory mapping" because mmap randomization uses more bits than its shadow layout expects. The tsan preset runs the tests under `setarch -R`, and `make agent-tsan` starts its container with `--security-opt seccomp=unconfined` so `setarch` may call `personality()`. Only that target is affected. gRPC and abseil come from vcpkg uninstrumented, so TSan can't see their locking and flags races inside their frames that aren't real; the tsan preset therefore skips the stream-client and HTTP-server tests (they run under ASan/UBSan and debug) and concentrates on the agent's own synchronization.
+8. **`AEGIS_REDACTION_KEY` is a Secret** (`agent.redactionKeySecret`). Without it each agent picks a random key, so pseudonyms only match within one process lifetime.
+9. **clang-tidy runs two jobs by default.** Each process parses the gRPC/protobuf headers and needs 1-2 GB. Running one per core took down an 8 GB Colima VM, Docker daemon included. `make agent-tidy TIDY_JOBS=8` on a bigger machine. The generated protobuf sources aren't linted (`aegis_proto` clears `CXX_CLANG_TIDY`).
 
 ## Kafka Topics
 
@@ -241,7 +320,7 @@ In operational environments, an SRE may intentionally reset a Kafka consumer gro
 **Postmortem workflow:**
 
 ```text
-Agent -> gRPC telemetry -> CP -> deterministic incident -> Kafka -> Composer -> AI endpoint -> Kafka generated postmortem
+Agent (sanitized telemetry + GPU artifacts) -> gRPC -> CP (deterministic incident, GPU context) -> Kafka -> Composer (redaction guard -> AI endpoint -> verbatim artifact appendix) -> Kafka generated postmortem
 ```
 
 **Sink fanout workflow:**
@@ -288,16 +367,17 @@ Instead of a rigid test, the Scenario Runner is a chaos script that injects stag
 > Pre-linking Tilt URLs with regex queries (like the link above) completely eliminates cognitive load. It instantly cuts through the noise of 50 background pods so you can perfectly track a single `correlation_id` hopping from Agent -> CP -> Kafka -> Composer -> Sink.
 
 ### Advanced Scenario Primitives
-The Scenario Runner dynamically manipulates the cluster in real-time. It supports injecting deterministic faults like `latency_spike` directly into Python agent processes, as well as native Kubernetes primitives to simulate catastrophic infrastructure failure:
+The Scenario Runner dynamically manipulates the cluster in real-time. It supports injecting deterministic faults like `latency_spike` directly into agent processes (via `POST /simulate` on agents running the `SYNTHETIC` data source), as well as native Kubernetes primitives to simulate catastrophic infrastructure failure:
 - **`suspend_workload` & `resume_workload`**: Cleanly simulate node deaths or process lockups generically across both `Deployments` (via scale-to-zero) and `DaemonSets` (via impossible nodeSelector eviction patches).
 - **`env_overrides` (Dynamic Kustomize Injection)**: To force edge cases (like heartbeat timeouts), the runner seamlessly injects scenario-specific configuration variables into the active cluster natively via Kustomize JSON patching, completely isolating the test state without hardcoded side effects.
 
 ## Testing
 
 ```sh
-make test-python
-tilt up -f Tiltfile.infra # Ensure backing services are up for integration tests
-make test-go
+make test-unit             # Go, Python (composer) and C++ (agent) unit tests
+make test-agent-intg       # agent black-box tests, no cluster needed
+tilt up -f Tiltfile.infra  # backing services for the CP/composer/sink integration tests
+make test-intg
 ```
 
 Root-level test layout:
@@ -311,12 +391,12 @@ Root-level test layout:
 
 ### Engineering Decisions & Test Infrastructure
 
-1. **Default Worker ID Formatting**: The default `Worker ID` for agents is intentionally formatted to use the Kubernetes Node Name (`$(NODE_NAME)`) injected via the Downward API, rather than an ephemeral pod name. This ensures identity stability: if a DaemonSet agent pod is restarted or evicted, it continues to identify the same underlying physical or virtual node, preventing the Control Plane from detecting false missed heartbeats for a healthy node.
+1. **Worker ID = pod instance, plus a node ID**: `AEGIS_WORKER_ID` is `$(POD_NAMESPACE)--$(POD_NAME)` and `AEGIS_NODE_ID` is `$(NODE_NAME)`, both from the Downward API. An incident then names the exact agent instance and the node it ran on, which is what you need once pods get rescheduled. The catch is that every rollout retires worker IDs for good. So an agent says goodbye on SIGTERM (a last sample with `lifecycle=SHUTTING_DOWN`), and the CP stops tracking it instead of raising a `missed_heartbeat` for every replaced pod. A late sample from before the goodbye can't bring it back. A crashed or killed pod still produces a `missed_heartbeat`, as it should.
 2. **Heartbeat Tolerance & Network Jitter**: The Agent ping interval (`AEGIS_HEARTBEAT_INTERVAL_SECONDS`) and the Control Plane expiry window (`heartbeatExpiry`) are strictly separated to guarantee temporal fairness.
 
    > [!WARNING]
    > The Control Plane's `heartbeatExpiry` must **ALWAYS** be configured significantly higher (e.g. 3x) than the Agent's ping interval!
-   > If the Agent pings every 5s, the CP expiry should be 15s. This 10s buffer absorbs network jitter, queuing delays, and "Stop-The-World" (STW) Garbage Collection pauses in Python/Go, preventing healthy GPUs from being falsely flagged as dead.
+   > If the Agent pings every 5s, the CP expiry should be 15s. This 10s buffer absorbs network jitter, queuing delays, and "Stop-The-World" (STW) Garbage Collection pauses in Go, preventing healthy GPUs from being falsely flagged as dead.
 
 To keep testing consistent, output clean, and performance highly optimized across local/CI, we enforce a few strict conventions:
 
@@ -335,13 +415,14 @@ To keep testing consistent, output clean, and performance highly optimized acros
 
 To run tests individually while leveraging all our custom formatting and state clearing wrappers:
 
-- **Run all tests**: `make test-go test-agent test-composer`
+- **Run all tests**: `make test` (or `make test-unit` for the fast half)
 - **Run all integration tests**: `make test-intg`
 - **Start test infrastructure with HUD**: `make tilt-test-infra-up` (can be run manually before `make test-intg` to view the infrastructure spin-up via Tilt's interactive UI on port 10352)
 - **View integration test infra logs**: `make test-tilt-logs`
 - **Clear test ports manually**: `AEGIS_KUBE_CONTEXT="<context>" make clear-tilt-ports` (terminates any zombie processes occupying Tilt or test infra ports for the specified context)
 - **Run specific Go integration test**: `go run gotest.tools/gotestsum@latest --format standard-verbose -- ./services/sink -run TestSinkServiceIntegration_FileSink`
-- **Run specific Python integration test**: `PYTHONPATH=.:gen/python python3 -m pytest -s --color=yes --log-cli-level=INFO tests/integration/agent/test_agent_integration.py::test_grpc_stream_accepted`
+- **Run a specific agent black-box test**: `make test-agent-intg PYTEST_FLAGS="-s -k test_gpu_mock_faults_come_from_nvml_mock_ctl"`
+- **Run specific Python integration test**: `PYTHONPATH=. python3 -m pytest -s --color=yes --log-cli-level=INFO tests/integration/composer/test_composer_integration.py`
   > **Note for Composer Tests:** The Composer integration test (`test_composer_integration.py`) generates a real postmortem using the local LLM and writes the resulting markdown file to `docs/services/composer/local/artifacts/` for manual inspection.
 - **Restart Tilt**: If an anomaly persists (e.g. out of memory because you reduced limits), you can always restart tilt with `make tilt-infra-up`.
 - **Pre-provision Kafka Topics**: You MUST run `scripts/ensure_test_infra.py` (which internally runs `make init-kafka`) before directly running any integration tests locally via your IDE or raw Go/Python commands. Running the tests via the Makefile (e.g., `make test-intg`) already covers this automatically. Tests assume standard topics already exist; they only dynamically provision randomized/namespaced test topics.
@@ -605,7 +686,8 @@ When diagnosing tricky split-brain, sharding, or watchdog race conditions locall
 
 ## Technologies Used
 
-**Languages and protocols:** Go, Python 3.14.1, protobuf, gRPC, JSON event envelopes, Markdown.
+**Languages and protocols:** Go, C++20 (agent: CMake, vcpkg, GoogleTest, libFuzzer), Python 3.14.1, protobuf, gRPC, JSON event envelopes, Markdown.
+**GPU tooling:** NVML, DCGM (diagnostics for SDC), nvml-mock / nvml-mock-ctl for simulated GPUs.
 **Distributed systems:** consistent hashing with virtual nodes, Etcd TTL membership leases, Etcd incident locks, bounded queues, min-heap heartbeat expiry, deterministic incident IDs, idempotent Kafka consumers, retry and DLQ topics.
 **Infrastructure:** Kubernetes, Helm, Kustomize, Kind, Minikube/k3d-compatible overlays, Tilt, KEDA, Terraform, mise.
 **Data and messaging:** Kafka, Etcd, MinIO for local validation.

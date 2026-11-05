@@ -109,3 +109,31 @@ func TestTrackerExpiredSetsStateSuspected(t *testing.T) {
 		t.Fatalf("expected SUSPECTED state, got %s", expired[0].State)
 	}
 }
+
+func TestForgetStopsExpiryAndIgnoresLateDeliveries(t *testing.T) {
+	tracker := NewTracker(10 * time.Second)
+	base := time.Now()
+	tracker.Observe("ns--pod-a", base)
+	tracker.Forget("ns--pod-a", base.Add(time.Second))
+
+	// A sample that was in flight before the goodbye must not bring the worker back.
+	tracker.Observe("ns--pod-a", base.Add(500*time.Millisecond))
+	if !tracker.Retired("ns--pod-a", base.Add(500*time.Millisecond)) {
+		t.Fatal("late delivery should be treated as retired")
+	}
+	if expired := tracker.Expired(base.Add(time.Hour)); len(expired) != 0 {
+		t.Fatalf("a gracefully stopped worker must not expire, got %#v", expired)
+	}
+	if _, ok := tracker.NextDeadline(); ok {
+		t.Fatal("no deadlines should remain")
+	}
+
+	// Same ID coming back later (manual AEGIS_WORKER_ID restart) is tracked again.
+	tracker.Observe("ns--pod-a", base.Add(2*time.Second))
+	if tracker.Retired("ns--pod-a", base.Add(2*time.Second)) {
+		t.Fatal("a sample after the goodbye means the worker is back")
+	}
+	if _, ok := tracker.Snapshot("ns--pod-a"); !ok {
+		t.Fatal("expected worker to be tracked again")
+	}
+}

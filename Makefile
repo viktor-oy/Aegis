@@ -19,19 +19,23 @@ export AEGIS_KUBE_CONTEXT
 export AEGIS_TEST_VERBOSE
 export AEGIS_DEBUG
 
-.PHONY: help lint test test-unit test-intg test-python test-go tilt-infra-up proto docs-check tf-init tf-up tf-down dev-up init-kafka
+.PHONY: help lint test test-unit test-intg tilt-infra-up proto docs-check tf-init tf-up tf-down dev-up init-kafka \
+	agent-builder agent-proto agent-build agent-test agent-asan agent-tsan agent-tidy agent-fuzz agent-bench \
+	agent-format agent-format-check agent-image tilt-gpu-mock-up gpu-mock-ctl
 
 help:
 	@printf '%s\n' "Aegis targets: lint test test-unit test-intg test-agent test-control-plane test-composer test-sink dev-up tilt-infra-up proto docs-check init-kafka scenario"
+	@printf '%s\n' "C++ agent:     agent-build agent-test agent-asan agent-tsan agent-tidy agent-fuzz agent-bench agent-proto agent-format agent-image"
+	@printf '%s\n' "GPU mock:      tilt-gpu-mock-up gpu-mock-ctl ARGS='fail --gpu 0 --mode lost'"
 
 
 # ==========================================
 # === TESTING & LINTING ====================
 # ==========================================
 
-lint:
+lint: agent-format-check
 	ruff check services tests
-	mypy services/agent services/composer
+	mypy services/composer
 	golangci-lint run ./services/... ./tests/...
 
 test: test-agent test-control-plane test-composer test-sink
@@ -51,12 +55,13 @@ test-composer-intg:
 
 test-agent: test-agent-unit test-agent-intg
 
-test-agent-unit:
-	PYTHONPATH=.:gen/python python3 -m pytest $(PYTEST_FLAGS) tests/unit/agent
+test-agent-unit: agent-test
 
-test-agent-intg:
-	./tests/integration/testutils/ensure_test_infra.py
-	PYTHONPATH=.:gen/python python3 -m pytest $(PYTEST_FLAGS) tests/integration/agent
+# Black-box: the real binary against an in-process mock control plane, in SYNTHETIC mode and on
+# nvml-mock GPUs. Needs no cluster, so no ensure_test_infra here.
+test-agent-intg: agent-build
+	$(AGENT_RUN) sh -c 'cd $(AGENT_REPO) && PYTHONPATH=.:gen/python AEGIS_AGENT_BIN=$(AGENT_DIR)/out/build/debug/aegis-agent \
+		python -m pytest -o addopts="" -p no:cacheprovider $(PYTEST_FLAGS) -m integration tests/integration/agent'
 
 test-control-plane: test-control-plane-unit test-control-plane-intg
 
@@ -145,6 +150,92 @@ k8s-kill-intg-test:
 	@mise exec -- kubectl --context kind-aegis-intg-test delete namespace aegis-system --force --grace-period=0
 
 k8s-kill-all: k8s-kill k8s-kill-intg-test k8s-kill-scenario
+
+
+# ==========================================
+# === C++ AGENT ============================
+# ==========================================
+# Everything runs inside the pinned builder image (toolchain + prebuilt vcpkg deps, see
+# services/agent/Dockerfile) with the repo mounted, so any machine with Docker builds the same
+# thing. AGENT_NATIVE=1 uses the host toolchain instead (mise: cmake, ninja; plus GCC 14 and a
+# bootstrapped vcpkg, `mise run vcpkg-bootstrap`).
+AGENT_DIR := services/agent
+AGENT_BUILDER_IMAGE ?= aegis-agent-builder:dev
+AGENT_NATIVE ?= 0
+FUZZ_SECONDS ?= 60
+ifeq ($(AGENT_NATIVE),1)
+AGENT_REPO := $(CURDIR)
+AGENT_RUN := cd $(AGENT_DIR) &&
+AGENT_BUILDER_DEP :=
+else
+AGENT_REPO := /src
+AGENT_RUN := docker run --rm -v $(CURDIR):/src -w /src/$(AGENT_DIR) -e HOME=/tmp -u $$(id -u):$$(id -g) $(AGENT_BUILDER_IMAGE)
+AGENT_BUILDER_DEP := agent-builder
+endif
+
+agent-builder:
+	docker build -f $(AGENT_DIR)/Dockerfile --target deps -t $(AGENT_BUILDER_IMAGE) .
+
+agent-proto: $(AGENT_BUILDER_DEP)
+	$(AGENT_RUN) sh -c 'cmake --preset debug >/dev/null && cmake --build --preset debug --target aegis_proto'
+
+agent-build: $(AGENT_BUILDER_DEP)
+	$(AGENT_RUN) sh -c 'cmake --preset debug && cmake --build --preset debug'
+
+agent-test: agent-build
+	$(AGENT_RUN) ctest --preset debug
+
+agent-asan: $(AGENT_BUILDER_DEP)
+	$(AGENT_RUN) sh -c 'cmake --preset asan-ubsan && cmake --build --preset asan-ubsan && ctest --preset asan-ubsan'
+
+# setarch -R (ASLR off, see tests/CMakeLists.txt) needs the personality syscall that Docker's
+# default seccomp profile blocks, hence the unconfined profile for this one target.
+agent-tsan: $(AGENT_BUILDER_DEP)
+	$(subst docker run ,docker run --security-opt seccomp=unconfined ,$(AGENT_RUN)) sh -c 'cmake --preset tsan && cmake --build --preset tsan && ctest --preset tsan'
+
+# clang-tidy over the gRPC/protobuf headers needs 1-2 GB per process; capped so it can't eat a
+# small Docker VM (Colima defaults to 8 GB). TIDY_JOBS=8 on a big machine.
+TIDY_JOBS ?= 2
+agent-tidy: $(AGENT_BUILDER_DEP)
+	$(AGENT_RUN) sh -c 'cmake --preset tidy && cmake --build --preset tidy -- -j$(TIDY_JOBS)'
+
+agent-fuzz: $(AGENT_BUILDER_DEP)
+	$(AGENT_RUN) sh -c 'cmake --preset fuzz && cmake --build --preset fuzz && \
+		for f in sanitizer_fuzz summarizer_fuzz; do out/build/fuzz/tests/fuzz/$$f -max_total_time=$(FUZZ_SECONDS) || exit 1; done'
+
+agent-bench: $(AGENT_BUILDER_DEP)
+	$(AGENT_RUN) sh -c 'cmake --preset bench && cmake --build --preset bench && out/build/bench/bench/aegis_agent_bench'
+
+agent-format: $(AGENT_BUILDER_DEP)
+	$(AGENT_RUN) sh -c 'find src tests bench -name "*.cc" -o -name "*.h" | xargs clang-format -i'
+
+agent-format-check: $(AGENT_BUILDER_DEP)
+	$(AGENT_RUN) sh -c 'find src tests bench -name "*.cc" -o -name "*.h" | xargs clang-format --dry-run --Werror'
+
+agent-image:
+	docker build -f $(AGENT_DIR)/Dockerfile -t aegis-agent:dev .
+
+
+# ==========================================
+# === GPU MOCK (nvml-mock) =================
+# ==========================================
+# Local stack with agents on simulated GPUs. The GPUs come from NVIDIA's nvml-mock (profile in
+# infra/helm/aegis/files/gpu-mock); faults are injected with its own CLI, not agent code:
+#   make gpu-mock-ctl ARGS="fail --gpu 0 --mode lost"
+#   make gpu-mock-ctl ARGS="temp --gpu 3 95"
+#   make gpu-mock-ctl ARGS="fail --gpu 1 --mode ecc_uncorrectable --after-calls 1"
+#   make gpu-mock-ctl ARGS="reset --gpu all"
+GPU_MOCK_CONTEXT ?= kind-aegis
+GPU_MOCK_POD ?=
+
+tilt-gpu-mock-up:
+	AEGIS_KUSTOMIZE_OVERLAY=infra/kustomize/overlays/gpu-mock tilt up --context $(GPU_MOCK_CONTEXT)
+
+gpu-mock-ctl:
+	@pod="$(GPU_MOCK_POD)"; \
+	if [ -z "$$pod" ]; then pod=$$(mise exec -- kubectl --context $(GPU_MOCK_CONTEXT) -n aegis-system get pods \
+		-l app.kubernetes.io/component=agent -o jsonpath='{.items[0].metadata.name}'); fi; \
+	mise exec -- kubectl --context $(GPU_MOCK_CONTEXT) -n aegis-system exec $$pod -c gpu-mock-ctl -- nvml-mock-ctl $(ARGS)
 
 
 # ==========================================

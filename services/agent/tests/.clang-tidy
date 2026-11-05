@@ -1,0 +1,12 @@
+# Tests: gtest's TEST macros generate classes and globals we can't annotate, and the fake NVML/DCGM
+# tables are C callbacks over global state by design. The fakes snprintf into fixed NVML/DCGM
+# buffers, where truncation is the point, hence cert-err33-c.
+InheritParentConfig: true
+Checks: >
+  -cppcoreguidelines-avoid-non-const-global-variables,
+  -cppcoreguidelines-pro-type-reinterpret-cast,
+  -cppcoreguidelines-special-member-functions,
+  -cert-err58-cpp,
+  -readability-function-size,
+  -bugprone-unchecked-optional-access,
+  -cert-err33-c

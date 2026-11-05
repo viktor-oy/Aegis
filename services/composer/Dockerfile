@@ -10,6 +10,8 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 
 COPY services/composer ./services/composer
 COPY services/pkg ./services/pkg
+# Same redaction rules as the agent (pre-LLM guard).
+COPY contracts/redaction ./contracts/redaction
 
 ENV PYTHONPATH=/workspace
 

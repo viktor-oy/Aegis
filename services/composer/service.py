@@ -7,8 +7,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
+from .artifacts import artifacts_of, render_appendix, strip_echoed_artifacts
 from .llm_client import InferenceClient
 from .prompt import build_prompt
+from .redaction import Redactor, default_redactor
 from .validator import validate_postmortem
 
 from services.pkg.pylogger.logger import logger
@@ -58,10 +60,13 @@ class ComposerService:
     def __init__(
         self,
         inference_client: InferenceClient,
-        prompt_version: str = "aegis-postmortem-v1",
+        prompt_version: str = "aegis-postmortem-v2",
+        redactor: Optional[Redactor] = None,
     ) -> None:
         self.inference_client = inference_client
         self.prompt_version = prompt_version
+        self.redactor = redactor or default_redactor()
+        self.artifact_inline_limit = int(os.getenv("AEGIS_COMPOSER_ARTIFACT_INLINE_LIMIT") or "4096")
         
         self.label_worker_id = os.getenv("POSTMORTEM_LABEL_WORKER_ID", "Worker ID")
         self.label_incident_id = os.getenv("POSTMORTEM_LABEL_INCIDENT_ID", "Incident ID")
@@ -88,24 +93,48 @@ class ComposerService:
         worker_id = str(diagnostic_event["worker_id"])
         correlation_id = str(diagnostic_event.get("correlation_id", ""))
         
+        raw_payload = diagnostic_event.get("payload", {})
+        payload = raw_payload if isinstance(raw_payload, dict) else {}
+        artifacts = artifacts_of(payload)
+
         logger.info(f"Building prompt for incident {incident_id}", extra={"component": "COMPOSER_SERVICE", "event": "BUILD_PROMPT", "incident_id": incident_id})
         prompt = build_prompt(
-            diagnostic_event=diagnostic_event, 
-            sys_arch=self.sys_arch, 
-            format_prompt=self.format_prompt, 
+            diagnostic_event=diagnostic_event,
+            sys_arch=self.sys_arch,
+            format_prompt=self.format_prompt,
             guidance=guidance,
             label_worker_id=self.label_worker_id,
             label_incident_id=self.label_incident_id,
             label_event_id=self.label_event_id,
+            artifact_inline_limit=self.artifact_inline_limit,
         )
-        
+        # Last scrub before anything leaves the cluster. A hit here means something upstream
+        # didn't sanitize; log the counts, never the values.
+        guarded = self.redactor.redact(prompt)
+        if guarded.hits:
+            logger.warning(
+                f"Redaction guard scrubbed {guarded.hits} values from the prompt",
+                extra={"component": "COMPOSER_SERVICE", "event": "PROMPT_REDACTED",
+                       "incident_id": incident_id, "counts": guarded.counts},
+            )
+
         logger.info(f"Sending prompt to LLM for incident {incident_id}", extra={"component": "COMPOSER_SERVICE", "event": "SEND_TO_LLM", "incident_id": incident_id})
         markdown = await self.inference_client.complete(
-            prompt,
+            guarded.text,
             incident_id=incident_id,
             worker_id=worker_id,
         )
-        
+
+        # The model was told not to reproduce the artifacts; if it did, drop its copy so the
+        # verbatim appendix below is the only one.
+        markdown, echoed = strip_echoed_artifacts(markdown, artifacts)
+        if echoed:
+            logger.warning(
+                f"Removed {echoed} artifact echo(es) the model wrote",
+                extra={"component": "COMPOSER_SERVICE", "event": "ARTIFACT_ECHO_REMOVED",
+                       "incident_id": incident_id},
+            )
+
         logger.info(f"Validating generated postmortem for incident {incident_id}", extra={"component": "COMPOSER_SERVICE", "event": "VALIDATE_POSTMORTEM", "incident_id": incident_id})
         validation = validate_postmortem(markdown, incident_id=incident_id, worker_id=worker_id)
         if not validation.ok:
@@ -114,6 +143,16 @@ class ComposerService:
             markdown += f"\n\n### Auto-Recovered Metadata\n- Event ID: {diagnostic_event.get('event_id', 'unknown')}\n- Incident ID: {incident_id}\n- Worker ID: {worker_id}\n"
         else:
             logger.info(f"Postmortem validation successful for incident {incident_id}", extra={"component": "COMPOSER_SERVICE", "event": "VALIDATION_SUCCESS", "incident_id": incident_id})
+
+        # Appended after validation on purpose: the artifacts may well contain the IDs and
+        # headings the validator looks for, and must not be what makes a broken body pass.
+        appendix_redactions = 0
+        guarded_artifacts = []
+        for a in artifacts:
+            content = self.redactor.redact(str(a.get("content") or ""))
+            appendix_redactions += content.hits
+            guarded_artifacts.append({**a, "content": content.text})
+        markdown = markdown.rstrip("\n") + "\n" + render_appendix(guarded_artifacts)
 
         return GeneratedPostmortem(
             event_type="aegis.postmortem.generated",
@@ -127,6 +166,9 @@ class ComposerService:
                 "generated_at": datetime.now(timezone.utc).isoformat(),
                 "validation_status": "valid" if validation.ok else "invalid",
                 "validation_errors": validation.errors,
+                "artifacts_appended": len(artifacts),
+                "artifact_echo_removed": echoed,
+                "redactions": {"prompt": guarded.hits, "appendix": appendix_redactions},
             },
         )
  

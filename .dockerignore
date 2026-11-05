@@ -13,6 +13,15 @@ tmp/
 scratch/
 docs/
 tests/
+# the agent builder image installs the black-box test deps
+!tests/integration/agent/requirements.txt
 infra/terraform/
 infra/kustomize/
 Tiltfile*
+# C++ agent build/cache outputs
+**/out/
+.vcpkg/
+**/vcpkg_installed/
+**/CMakeUserPresets.json
+**/compile_commands.json
+**/*.profraw

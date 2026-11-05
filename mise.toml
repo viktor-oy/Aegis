@@ -13,6 +13,10 @@ terraform = "1.12.2"
 kind = "0.29.0"
 tilt = "0.33.22"
 protoc = "29.5"
+# C++ agent host tooling (AGENT_NATIVE=1). Same CMake as the builder image; clang-format (23.1.3)
+# runs inside the builder image via `make agent-format`, so it is not pinned here.
+cmake = "4.4.4"
+ninja = "1.13.2"
 "go:github.com/segmentio/topicctl/cmd/topicctl" = "1.23.1"
 "go:github.com/go-delve/delve/cmd/dlv" = "latest"
 
@@ -28,4 +32,15 @@ description = "Install Go protobuf plugins"
 run = """
 go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.0
 go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5.1
+"""
+[tasks.vcpkg-bootstrap]
+description = "Clone vcpkg at the commit services/agent/vcpkg.json pins (native C++ builds only)"
+run = """
+set -e
+commit=$(python3 -c "import json;print(json.load(open('services/agent/vcpkg.json'))['builtin-baseline'])")
+[ -d .vcpkg/.git ] || git clone --filter=blob:none https://github.com/microsoft/vcpkg.git .vcpkg
+git -C .vcpkg fetch --quiet origin "$commit"
+git -C .vcpkg checkout --quiet "$commit"
+./.vcpkg/bootstrap-vcpkg.sh -disableMetrics
+echo "export VCPKG_ROOT=$PWD/.vcpkg"
 """

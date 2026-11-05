@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"github.com/aegis/aegis/services/control-plane/internal/testutil"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/aegis/aegis/services/control-plane/internal/hashring"
 	"github.com/aegis/aegis/services/control-plane/internal/incident"
 	"github.com/aegis/aegis/services/control-plane/internal/state"
+	"google.golang.org/protobuf/proto"
 )
 
 type staticRing struct {
@@ -46,7 +48,7 @@ func TestResourceExhausted(t *testing.T) {
 	store := testutil.NewMockStore()
 	manager := incident.NewManager(store, &testutil.MockPublisher{}, okDiagnostics{}, "cp-a", time.Minute)
 	cp := New("cp-a", "a:50051", staticRing{member: hashring.Member{ID: "cp-a", Address: "a:50051"}}, manager, 1, time.Second)
-	sample := state.TelemetrySample{WorkerID: "worker-a", Timestamp: time.Now(), ReceivedAt: time.Now(), ModelServerHealthy: true}
+	sample := state.TelemetrySample{WorkerID: "worker-a", Timestamp: time.Now(), ReceivedAt: time.Now(), ModelServerHealthy: ptr(true)}
 	if _, err := cp.Ingest(context.Background(), sample); err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +64,7 @@ func TestAcceptedDirective(t *testing.T) {
 	sample := state.TelemetrySample{
 		WorkerID:           "worker-a",
 		Timestamp:          time.Now(),
-		ModelServerHealthy: true,
+		ModelServerHealthy: ptr(true),
 		CorrelationID:      "corr-test",
 	}
 	directive, err := cp.Ingest(context.Background(), sample)
@@ -86,7 +88,7 @@ func TestQueueDepth(t *testing.T) {
 		t.Fatalf("expected queue depth 0, got %d", cp.QueueDepth())
 	}
 
-	sample := state.TelemetrySample{WorkerID: "worker-a", Timestamp: time.Now(), ReceivedAt: time.Now(), ModelServerHealthy: true}
+	sample := state.TelemetrySample{WorkerID: "worker-a", Timestamp: time.Now(), ReceivedAt: time.Now(), ModelServerHealthy: ptr(true)}
 	cp.Ingest(context.Background(), sample)
 
 	if cp.QueueDepth() != 1 {
@@ -99,7 +101,7 @@ func TestProcessOneDrainsQueue(t *testing.T) {
 	manager := incident.NewManager(store, &testutil.MockPublisher{}, okDiagnostics{}, "cp-a", time.Minute)
 	cp := New("cp-a", "a:50051", staticRing{member: hashring.Member{ID: "cp-a", Address: "a:50051"}}, manager, 64, time.Second)
 
-	sample := state.TelemetrySample{WorkerID: "worker-a", Timestamp: time.Now(), ReceivedAt: time.Now(), ModelServerHealthy: true}
+	sample := state.TelemetrySample{WorkerID: "worker-a", Timestamp: time.Now(), ReceivedAt: time.Now(), ModelServerHealthy: ptr(true)}
 	cp.Ingest(context.Background(), sample)
 
 	processed, err := cp.ProcessOne(context.Background())
@@ -141,9 +143,9 @@ func TestTelemetryFromProto(t *testing.T) {
 		TemperatureCelsius: 72.5,
 		PowerWatts:         250.0,
 		EccErrorCount:      3,
-		InferenceLatencyMs: 45.2,
-		LocalQueueDepth:    12,
-		ModelServerHealthy: true,
+		InferenceLatencyMs: proto.Float64(45.2),
+		LocalQueueDepth:    proto.Uint64(12),
+		ModelServerHealthy: proto.Bool(true),
 		SyntheticFailure:   "normal",
 		CorrelationId:      "corr-42",
 	}
@@ -174,14 +176,14 @@ func TestTelemetryFromProto(t *testing.T) {
 	if sample.ECCErrorCount != 3 {
 		t.Errorf("ECCErrorCount: got %d, want 3", sample.ECCErrorCount)
 	}
-	if sample.InferenceLatencyMS != 45.2 {
-		t.Errorf("InferenceLatencyMS: got %f, want 45.2", sample.InferenceLatencyMS)
+	if sample.InferenceLatencyMS == nil || *sample.InferenceLatencyMS != 45.2 {
+		t.Errorf("InferenceLatencyMS: got %v, want 45.2", sample.InferenceLatencyMS)
 	}
-	if sample.LocalQueueDepth != 12 {
-		t.Errorf("LocalQueueDepth: got %d, want 12", sample.LocalQueueDepth)
+	if sample.LocalQueueDepth == nil || *sample.LocalQueueDepth != 12 {
+		t.Errorf("LocalQueueDepth: got %v, want 12", sample.LocalQueueDepth)
 	}
-	if !sample.ModelServerHealthy {
-		t.Error("ModelServerHealthy: got false, want true")
+	if sample.ModelServerHealthy == nil || !*sample.ModelServerHealthy {
+		t.Error("ModelServerHealthy: want true")
 	}
 	if sample.SyntheticFailureFlag != "normal" {
 		t.Errorf("SyntheticFailureFlag: got %s, want normal", sample.SyntheticFailureFlag)
@@ -195,7 +197,7 @@ func TestTelemetryFromProtoInvalidTimestampUsesNow(t *testing.T) {
 	msg := &aegisv1.AgentTelemetry{
 		WorkerId:           "worker-1",
 		Timestamp:          "not-a-timestamp",
-		ModelServerHealthy: true,
+		ModelServerHealthy: proto.Bool(true),
 	}
 	before := time.Now().Add(-time.Second)
 	sample := telemetryFromProto(msg)
@@ -232,14 +234,14 @@ func TestAddAndEvaluateClearsWindow(t *testing.T) {
 	store := testutil.NewMockStore()
 	manager := incident.NewManager(store, &testutil.MockPublisher{}, okDiagnostics{}, "cp-a", time.Minute)
 	cp := New("cp-a", "a:50051", staticRing{member: hashring.Member{ID: "cp-a", Address: "a:50051"}}, manager, 10, time.Second)
-	
+
 	workerID := "worker-test-clear"
-	
+
 	baseTime := time.Now()
 	// Add 3 high temp samples to trigger overheat detection (SustainedSampleCount is 3 by default).
 	for i := 0; i < 3; i++ {
 		ts := baseTime.Add(time.Duration(i) * time.Second)
-		sample := state.TelemetrySample{WorkerID: workerID, Timestamp: ts, ReceivedAt: ts, TemperatureCelsius: 90, ModelServerHealthy: true}
+		sample := state.TelemetrySample{WorkerID: workerID, Timestamp: ts, ReceivedAt: ts, TemperatureCelsius: 90, ModelServerHealthy: ptr(true)}
 		_, detected, _ := cp.addAndEvaluate(sample)
 		if i < 2 && detected {
 			t.Fatalf("unexpected detection at sample %d", i)
@@ -253,9 +255,146 @@ func TestAddAndEvaluateClearsWindow(t *testing.T) {
 	// If it is cleared correctly, the next high temp sample will be treated as the FIRST sample of a new window,
 	// and will therefore NOT trigger an immediate detection.
 	ts4 := baseTime.Add(3 * time.Second)
-	sample := state.TelemetrySample{WorkerID: workerID, Timestamp: ts4, ReceivedAt: ts4, TemperatureCelsius: 90, ModelServerHealthy: true}
+	sample := state.TelemetrySample{WorkerID: workerID, Timestamp: ts4, ReceivedAt: ts4, TemperatureCelsius: 90, ModelServerHealthy: ptr(true)}
 	_, detected, _ := cp.addAndEvaluate(sample)
 	if detected {
 		t.Fatal("window was not cleared: 4th sample triggered detection immediately instead of waiting for a new sustained period")
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func TestTelemetryFromProtoLeavesAbsentModelServerSignalsNil(t *testing.T) {
+	sample := telemetryFromProto(&aegisv1.AgentTelemetry{WorkerId: "ns--agent-1"})
+	if sample.ModelServerHealthy != nil || sample.InferenceLatencyMS != nil || sample.LocalQueueDepth != nil {
+		t.Fatalf("absent optional fields must stay nil: %#v", sample)
+	}
+}
+
+func TestTelemetryFromProtoMapsIdentityAndGPUs(t *testing.T) {
+	msg := &aegisv1.AgentTelemetry{
+		WorkerId: "aegis-system--aegis-agent-x7k2p",
+		NodeId:   "gpu-node-3",
+		Gpus: []*aegisv1.GpuDeviceTelemetry{{
+			Index:                  1,
+			Uuid:                   "GPU-1111",
+			PciBusId:               "00000000:3B:00.0",
+			Name:                   "NVIDIA H100 80GB HBM3",
+			Health:                 aegisv1.GpuHealth_GPU_HEALTH_LOST,
+			MigDevices:             []*aegisv1.MigDevice{{Index: 0, Uuid: "MIG-aaaa", GpuInstanceId: 7, ComputeInstanceId: 0, Profile: "1g.10gb"}},
+			MemoryUsedBytes:        70,
+			MemoryTotalBytes:       80,
+			EccUncorrectedVolatile: 4,
+			RemapFailure:           true,
+			Xids:                   []uint32{79},
+		}},
+	}
+	sample := telemetryFromProto(msg)
+	if sample.NodeID != "gpu-node-3" || len(sample.GPUs) != 1 {
+		t.Fatalf("identity/gpus not mapped: %#v", sample)
+	}
+	g := sample.GPUs[0]
+	if g.UUID != "GPU-1111" || g.Index != 1 || g.PCIBusID != "00000000:3B:00.0" || g.Health != state.GPUHealthLost ||
+		g.ECCUncorrected != 4 || !g.RemapFailure || len(g.XIDs) != 1 || g.XIDs[0] != 79 {
+		t.Fatalf("gpu not mapped: %#v", g)
+	}
+	if len(g.MIGDevices) != 1 || g.MIGDevices[0].UUID != "MIG-aaaa" || g.MIGDevices[0].GPUInstanceID != 7 || g.MIGDevices[0].Profile != "1g.10gb" {
+		t.Fatalf("mig devices not mapped: %#v", g.MIGDevices)
+	}
+}
+
+// ExpireHeartbeats used to read cp.ring without the lock that UpdateRing writes it under.
+// Run with -race.
+func TestExpireHeartbeatsReadsRingUnderLock(t *testing.T) {
+	other := staticRing{member: hashring.Member{ID: "cp-b", Address: "b:50051"}}
+	cp := New("cp-a", "a:50051", other, nil, 1, time.Millisecond)
+	past := time.Now().Add(-time.Hour)
+	for i := 0; i < 50; i++ {
+		cp.tracker.Observe(fmt.Sprintf("worker-%d", i), past)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 200; i++ {
+			cp.UpdateRing(other)
+		}
+	}()
+	for i := 0; i < 200; i++ {
+		// Owned by cp-b, so the expiry is skipped and the nil manager is never touched.
+		if err := cp.ExpireHeartbeats(context.Background(), time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	<-done
+}
+
+func TestGracefulShutdownRetiresWorkerWithoutMissedHeartbeat(t *testing.T) {
+	store := testutil.NewMockStore()
+	pub := &testutil.MockPublisher{}
+	manager := incident.NewManager(store, pub, okDiagnostics{}, "cp-a", time.Minute)
+	cp := New("cp-a", "a:50051", staticRing{member: hashring.Member{ID: "cp-a", Address: "a:50051"}}, manager, 8, time.Second)
+
+	now := time.Now()
+	stale := state.TelemetrySample{WorkerID: "ns--pod-a", Timestamp: now, ReceivedAt: now}
+	bye := state.TelemetrySample{WorkerID: "ns--pod-a", Timestamp: now.Add(time.Second), ReceivedAt: now.Add(time.Second), ShuttingDown: true}
+	for _, s := range []state.TelemetrySample{bye, stale} { // the stale one arrives late
+		if _, err := cp.Ingest(context.Background(), s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := cp.ProcessOne(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := cp.ExpireHeartbeats(context.Background(), now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(pub.Events()); n != 0 {
+		t.Fatalf("graceful shutdown must not produce incidents, got %d events", n)
+	}
+	cp.mu.Lock()
+	_, kept := cp.windows["ns--pod-a"]
+	cp.mu.Unlock()
+	if kept {
+		t.Fatal("window should be dropped for a retired worker")
+	}
+}
+
+func TestDetectionPayloadCarriesGPUContextAndArtifacts(t *testing.T) {
+	store := testutil.NewMockStore()
+	pub := &testutil.MockPublisher{}
+	manager := incident.NewManager(store, pub, okDiagnostics{}, "cp-a", time.Minute)
+	cp := New("cp-a", "a:50051", staticRing{member: hashring.Member{ID: "cp-a", Address: "a:50051"}}, manager, 8, time.Second)
+
+	now := time.Now()
+	lost := state.GPUSample{Index: 1, UUID: "GPU-b", Health: state.GPUHealthLost}
+	s := state.TelemetrySample{
+		WorkerID: "ns--pod-a", NodeID: "gpu-node-7", Timestamp: now, ReceivedAt: now,
+		GPUs:      []state.GPUSample{{Index: 0, UUID: "GPU-a", Health: state.GPUHealthOK}, lost},
+		Artifacts: []state.Artifact{{Kind: "XID_LOG", Content: "XID 79: GPU has fallen off the bus"}},
+	}
+	if _, err := cp.Ingest(context.Background(), s); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cp.ProcessOne(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	events := pub.Events()
+	if len(events) != 4 {
+		t.Fatalf("expected the full incident flow, got %d events", len(events))
+	}
+	detected, requested := events[0].Envelope.Payload, events[3].Envelope.Payload
+	if detected["node_id"] != "gpu-node-7" || detected["failure_type"] != string(state.FailureGPULost) {
+		t.Fatalf("incident.detected lacks identity: %#v", detected)
+	}
+	if ref, _ := detected["gpu"].(*state.GPURef); ref == nil || ref.UUID != "GPU-b" {
+		t.Fatalf("incident.detected lacks the GPU: %#v", detected["gpu"])
+	}
+	if _, ok := detected["artifacts"]; ok {
+		t.Fatal("incident.detected should stay small (no artifacts)")
+	}
+	if arts, _ := requested["artifacts"].([]state.Artifact); len(arts) != 1 || arts[0].Kind != "XID_LOG" {
+		t.Fatalf("postmortem.requested must carry the artifacts: %#v", requested["artifacts"])
 	}
 }

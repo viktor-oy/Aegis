@@ -12,6 +12,7 @@ Aegis watches GPU and AI worker failure signals while staying out of the serving
 - Redis stores CP membership leases and incident locks, not worker ownership logic.
 - CP replicas build in-memory consistent hash rings from CP members.
 - Agents discover owners through bootstrap URLs and redirects.
+- Agents measure and report (GPU telemetry, SDC test verdicts, sanitized artifacts); every incident decision, SDC included, is a Control Plane rule.
 - Kafka is the durable event backbone for diagnostics, postmortems, delivery, retries, and DLQs.
 - Kubernetes orchestrates services but does not own business logic.
 

@@ -9,7 +9,7 @@ from typing import Any, Optional
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
-from .llm_client import InferenceConfig, OpenAICompatibleInferenceClient
+from .llm_client import build_inference_client
 from .service import ComposerService
 
 from services.pkg.pylogger.logger import logger
@@ -47,8 +47,7 @@ class ComposeResponse(BaseModel):
 
 
 def get_composer_service() -> ComposerService:
-    inference_client = OpenAICompatibleInferenceClient(InferenceConfig.from_env())
-    return ComposerService(inference_client=inference_client)
+    return ComposerService(inference_client=build_inference_client())
 
 
 @app.get("/health")

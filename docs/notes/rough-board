@@ -62,9 +62,6 @@ make cli ARGS="resolve aegis-system--aegis-agent-8v29 latency_spike --usecase=sc
 
 go run gotest.tools/gotestsum@latest --format testname -- -count=1 -p 1 -tags=integration -run ^TestIntegration_ ./services/control-plane/internal/incident/...
 
-from scratch
-commit time/author
-
 touch services/control-plane/internal/incident/manager.go
 
 mise exec -- kubectl --context kind-aegis-scenario exec aegis-redis-master-0 -n aegis-system -- redis-cli GET "aegis:cp:dlq:corrupt:aegis-system--aegis-agent-vlthf:latency_spike"

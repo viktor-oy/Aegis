@@ -7,7 +7,7 @@ import os
 from dataclasses import dataclass
 from uuid import uuid4
 
-from .llm_client import InferenceConfig, OpenAICompatibleInferenceClient
+from .llm_client import build_inference_client
 from .service import ComposerService
 
 
@@ -80,7 +80,7 @@ class KafkaComposerApp:
 
 
 async def run_from_env() -> None:
-    inference_client = OpenAICompatibleInferenceClient(InferenceConfig.from_env())
+    inference_client = build_inference_client()
     app = KafkaComposerApp(
         kafka_config=KafkaComposerConfig.from_env(),
         service=ComposerService(inference_client=inference_client),

@@ -1,0 +1,21 @@
+{
+  "$comment": "Single source of truth for redaction. Compiled into the C++ agent (RE2) and loaded by the composer (Python re). Stick to syntax both engines share: no lookaround, no backrefs in patterns, replacements may only use \\N group references. Order matters: specific secrets first, broad shapes (IPs, paths) last.",
+  "version": 1,
+  "max_line_length": 512,
+  "rules": [
+    {"name": "pem_block", "pattern": "-----BEGIN [A-Z0-9 ]+-----[\\s\\S]*?-----END [A-Z0-9 ]+-----", "replacement": "[REDACTED:pem_block]"},
+    {"name": "jwt", "pattern": "\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}", "replacement": "[REDACTED:jwt]"},
+    {"name": "bearer_token", "pattern": "(?i)\\b(bearer)\\s+[A-Za-z0-9._~+/=-]{8,}", "replacement": "\\1 [REDACTED:bearer_token]"},
+    {"name": "url_credentials", "pattern": "\\b([A-Za-z][A-Za-z0-9+.-]*://)[^/\\s:@]+:[^/\\s@]+@", "replacement": "\\1[REDACTED:url_credentials]@"},
+    {"name": "secret_assignment", "pattern": "(?i)([A-Za-z0-9_.-]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential)[A-Za-z0-9_.-]*)(\"?\\s*[:=]\\s*)(\"[^\"]*\"|'[^']*'|[^\\s,;&\"'\\[][^\\s,;&\"']*)", "replacement": "\\1\\2[REDACTED:secret]"},
+    {"name": "aws_access_key", "pattern": "\\b(?:AKIA|ASIA)[0-9A-Z]{16}\\b", "replacement": "[REDACTED:aws_access_key]"},
+    {"name": "gcp_api_key", "pattern": "\\bAIza[0-9A-Za-z_-]{35}", "replacement": "[REDACTED:gcp_api_key]"},
+    {"name": "github_token", "pattern": "\\bgh[pousr]_[A-Za-z0-9]{36,}\\b", "replacement": "[REDACTED:github_token]"},
+    {"name": "email", "pattern": "\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,}\\b", "replacement": "[REDACTED:email]"},
+    {"name": "mac_address", "pattern": "\\b[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}\\b", "replacement": "[REDACTED:mac_address]"},
+    {"name": "ipv6", "pattern": "\\b(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}\\b", "replacement": "[REDACTED:ipv6]"},
+    {"name": "ipv6_compressed", "pattern": "\\b[0-9A-Fa-f]{0,3}[0-9][0-9A-Fa-f]{0,3}(?::[0-9A-Fa-f]{0,4}){3,7}\\b", "replacement": "[REDACTED:ipv6]"},
+    {"name": "ipv4", "pattern": "(?m)(^|[^0-9.])(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])($|[^0-9.]|\\.(?:$|[^0-9]))", "replacement": "\\1[REDACTED:ipv4]\\2", "repeat_until_stable": true},
+    {"name": "home_path", "pattern": "(/home/|/Users/)[^/\\s\"']+", "replacement": "\\1[REDACTED:user]"}
+  ]
+}
