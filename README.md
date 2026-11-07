@@ -686,7 +686,7 @@ When diagnosing tricky split-brain, sharding, or watchdog race conditions locall
 
 ## Technologies Used
 
-**Languages and protocols:** Go, C++20 (agent: CMake, vcpkg, GoogleTest, libFuzzer), Python 3.14.1, protobuf, gRPC, JSON event envelopes, Markdown.
+**Languages and protocols:** Go, C++20 (agent: CMake, vcpkg, GoogleTest, libFuzzer), Python 3.13, protobuf, gRPC, JSON event envelopes, Markdown.
 **GPU tooling:** NVML, DCGM (diagnostics for SDC), nvml-mock / nvml-mock-ctl for simulated GPUs.
 **Distributed systems:** consistent hashing with virtual nodes, Etcd TTL membership leases, Etcd incident locks, bounded queues, min-heap heartbeat expiry, deterministic incident IDs, idempotent Kafka consumers, retry and DLQ topics.
 **Infrastructure:** Kubernetes, Helm, Kustomize, Kind, Minikube/k3d-compatible overlays, Tilt, KEDA, Terraform, mise.
