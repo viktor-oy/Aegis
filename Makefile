@@ -20,13 +20,99 @@ export AEGIS_TEST_VERBOSE
 export AEGIS_DEBUG
 
 .PHONY: help lint test test-unit test-intg tilt-infra-up proto docs-check tf-init tf-up tf-down dev-up init-kafka \
+	deps deps-mise deps-tools deps-go deps-python deps-scenario deps-cpp deps-buildx python-lock \
 	agent-builder agent-proto agent-build agent-test agent-asan agent-tsan agent-tidy agent-fuzz agent-bench \
 	agent-format agent-format-check agent-image tilt-gpu-mock-up gpu-mock-ctl
 
 help:
+	@printf '%s\n' "Setup:         deps (= deps-tools deps-go deps-python deps-scenario deps-cpp) python-lock"
 	@printf '%s\n' "Aegis targets: lint test test-unit test-intg test-agent test-control-plane test-composer test-sink dev-up tilt-infra-up proto docs-check init-kafka scenario"
 	@printf '%s\n' "C++ agent:     agent-build agent-test agent-asan agent-tsan agent-tidy agent-fuzz agent-bench agent-proto agent-format agent-image"
 	@printf '%s\n' "GPU mock:      tilt-gpu-mock-up gpu-mock-ctl ARGS='fail --gpu 0 --mode lost'"
+
+
+# ==========================================
+# === DEPENDENCIES =========================
+# ==========================================
+# fresh machine: needs curl + a running docker
+MISE_VERSION := 2026.11.7
+MISE ?= $(or $(shell command -v mise 2>/dev/null),$(HOME)/.local/bin/mise)
+BUILDX_VERSION := 0.39.0
+GOTESTSUM_VERSION := v1.13.0
+PIP_VERSION := 24.3.1
+PYTHON_LOCK_CUTOFF ?= 2026-11-13T00:00:00Z
+SCENARIO_VENV := scripts/scenario-runner/.venv
+SHA256_CHECK := $(if $(shell command -v sha256sum 2>/dev/null),sha256sum -c -,shasum -a 256 -c -)
+
+deps: deps-tools deps-go deps-python deps-scenario deps-cpp
+
+# skipped when a mise is already on PATH
+deps-mise:
+	@set -e; if [ -x "$(MISE)" ]; then echo "mise: using $(MISE) ($$($(MISE) --version))"; exit 0; fi; \
+	case "$$(uname -s)-$$(uname -m)" in \
+	  Darwin-arm64)  plat=macos-arm64; sum=92f1b9f68b6031a9f77938a0ff8dfd7a77fe9cd918c5b09d0ed434f06ebbd3f2 ;; \
+	  Darwin-x86_64) plat=macos-x64;   sum=69a0eddf86f275cb81be9d49a607460f2c068d77c1c0e37b2d81513074eff36c ;; \
+	  Linux-aarch64) plat=linux-arm64; sum=b8de6c8e7aa85752a6a2368df32393552a2d8947b6f4072ecd29a1ad972e5c40 ;; \
+	  Linux-x86_64)  plat=linux-x64;   sum=3198a5ed5716ca8c17ecfc54521e2769d6cacbf2d13f24f0c2f9706620ec0024 ;; \
+	  *) echo "mise: no pinned build for $$(uname -s)-$$(uname -m)" >&2; exit 1 ;; \
+	esac; \
+	tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	curl -fsSL -o "$$tmp/mise.tar.gz" "https://github.com/jdx/mise/releases/download/v$(MISE_VERSION)/mise-v$(MISE_VERSION)-$$plat.tar.gz"; \
+	echo "$$sum  $$tmp/mise.tar.gz" | $(SHA256_CHECK); \
+	tar -xzf "$$tmp/mise.tar.gz" -C "$$tmp"; \
+	mkdir -p "$(dir $(MISE))"; install -m 0755 "$$tmp/mise/bin/mise" "$(MISE)"; \
+	echo "mise $(MISE_VERSION) installed at $(MISE), put it on PATH and activate it in your shell"
+
+deps-tools: deps-mise
+	$(MISE) trust --quiet
+	$(MISE) install
+	$(MISE) exec -- go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.0
+	$(MISE) exec -- go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5.1
+
+deps-go: deps-tools
+	$(MISE) exec -- go mod download
+	$(MISE) exec -- go install gotest.tools/gotestsum@$(GOTESTSUM_VERSION)
+
+# lock has every transitive dep, hence --no-deps. no build isolation = use the locked setuptools
+deps-python: deps-tools
+	$(MISE) exec -- python -m pip install --upgrade pip==$(PIP_VERSION)
+	$(MISE) exec -- python -m pip install --no-deps --only-binary=:all: -r requirements-dev.lock
+	$(MISE) exec -- python -m pip install --no-deps --no-build-isolation -e .
+	$(MISE) exec -- python -m pip check
+
+# the scenario runner keeps its own venv
+deps-scenario: deps-tools
+	[ -x $(SCENARIO_VENV)/bin/python ] || $(MISE) exec -- python -m venv $(SCENARIO_VENV)
+	$(SCENARIO_VENV)/bin/python -m pip install -q --upgrade pip==$(PIP_VERSION)
+	$(SCENARIO_VENV)/bin/python -m pip install -q --no-deps --only-binary=:all: -r requirements-dev.lock
+	$(SCENARIO_VENV)/bin/python -m pip install -q --no-deps --no-build-isolation -e .
+	$(SCENARIO_VENV)/bin/python -m pip check
+
+# first run compiles grpc, slow
+deps-cpp: agent-builder
+
+# colima's docker cli has no buildx, and the agent Dockerfile needs it for RUN --mount.
+# darwin sums are from the release binaries, upstream checksums.txt only lists linux
+deps-buildx:
+	@set -e; if docker buildx version >/dev/null 2>&1; then exit 0; fi; \
+	case "$$(uname -s)-$$(uname -m)" in \
+	  Darwin-arm64)  plat=darwin-arm64; sum=0190e4b9c85510974290f9a597e86c4d8200be782aeaa3df7d756ab4423d6b2d ;; \
+	  Darwin-x86_64) plat=darwin-amd64; sum=dda7fe88c8ac15ebc4fd57c452ee3ba44336967c74221a0b229b6cff68bec538 ;; \
+	  Linux-aarch64) plat=linux-arm64;  sum=722cdcdfdd6f3fb943fa1ba75102d057feb18ba72aab93b1b0a8cf2b2b48a25f ;; \
+	  Linux-x86_64)  plat=linux-amd64;  sum=5fb31a097304fbf6dd4038649a0decf32c2b9510e4047acd7d68b9d700c46194 ;; \
+	  *) echo "buildx: no pinned build for $$(uname -s)-$$(uname -m)" >&2; exit 1 ;; \
+	esac; \
+	dir="$${DOCKER_CONFIG:-$$HOME/.docker}/cli-plugins"; mkdir -p "$$dir"; \
+	tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	curl -fsSL -o "$$tmp/docker-buildx" "https://github.com/docker/buildx/releases/download/v$(BUILDX_VERSION)/buildx-v$(BUILDX_VERSION).$$plat"; \
+	echo "$$sum  $$tmp/docker-buildx" | $(SHA256_CHECK); \
+	install -m 0755 "$$tmp/docker-buildx" "$$dir/docker-buildx"; \
+	docker buildx version
+
+# rerun after editing pyproject.toml
+python-lock: deps-tools
+	$(MISE) exec -- uv pip compile pyproject.toml --upgrade --extra dev --universal --python-version 3.13 \
+		--exclude-newer $(PYTHON_LOCK_CUTOFF) -o requirements-dev.lock
 
 
 # ==========================================
@@ -66,20 +152,20 @@ test-control-plane: test-control-plane-unit test-control-plane-intg
 
 test-control-plane-unit:
 	go clean -testcache
-	go run gotest.tools/gotestsum@latest $(GOTESTSUM_FLAGS) -- ./services/control-plane/...
+	go run gotest.tools/gotestsum@$(GOTESTSUM_VERSION) $(GOTESTSUM_FLAGS) -- ./services/control-plane/...
 
 test-control-plane-intg:
 	./tests/integration/testutils/ensure_test_infra.py
-	go run gotest.tools/gotestsum@latest $(GOTESTSUM_FLAGS) -- -count=1 -p 1 -tags=integration -run ^TestIntegration_ ./services/control-plane/internal/server/... ./services/control-plane/internal/incident/...
+	go run gotest.tools/gotestsum@$(GOTESTSUM_VERSION) $(GOTESTSUM_FLAGS) -- -count=1 -p 1 -tags=integration -run ^TestIntegration_ ./services/control-plane/internal/server/... ./services/control-plane/internal/incident/...
 
 test-sink: test-sink-unit test-sink-intg
 
 test-sink-unit:
-	go run gotest.tools/gotestsum@latest $(GOTESTSUM_FLAGS) -- ./services/sink/...
+	go run gotest.tools/gotestsum@$(GOTESTSUM_VERSION) $(GOTESTSUM_FLAGS) -- ./services/sink/...
 
 test-sink-intg:
 	./tests/integration/testutils/ensure_test_infra.py
-	go run gotest.tools/gotestsum@latest $(GOTESTSUM_FLAGS) -- -count=1 -tags=integration -run ^TestIntegration_ ./services/sink
+	go run gotest.tools/gotestsum@$(GOTESTSUM_VERSION) $(GOTESTSUM_FLAGS) -- -count=1 -tags=integration -run ^TestIntegration_ ./services/sink
 
 
 # ==========================================
@@ -171,7 +257,7 @@ AGENT_RUN := docker run --rm -v $(CURDIR):/src -w /src/$(AGENT_DIR) -e HOME=/tmp
 AGENT_BUILDER_DEP := agent-builder
 endif
 
-agent-builder:
+agent-builder: deps-buildx
 	docker build -f $(AGENT_DIR)/Dockerfile --target deps -t $(AGENT_BUILDER_IMAGE) .
 
 agent-proto: $(AGENT_BUILDER_DEP)
@@ -208,7 +294,7 @@ agent-format: $(AGENT_BUILDER_DEP)
 agent-format-check: $(AGENT_BUILDER_DEP)
 	$(AGENT_RUN) sh -c 'find src tests bench -name "*.cc" -o -name "*.h" | xargs clang-format --dry-run --Werror'
 
-agent-image:
+agent-image: deps-buildx
 	docker build -f $(AGENT_DIR)/Dockerfile -t aegis-agent:dev .
 
 
@@ -263,12 +349,11 @@ tilt-scenario-up:
 # ==========================================
 
 scenario:
-	@if [ ! -d "scripts/scenario-runner/.venv" ]; then \
+	@if [ ! -x "$(SCENARIO_VENV)/bin/python" ]; then \
 		echo "Bootstrapping scenario runner environment..."; \
-		python3 -m venv scripts/scenario-runner/.venv; \
-		scripts/scenario-runner/.venv/bin/pip install -q -e ".[dev]"; \
+		$(MAKE) deps-scenario; \
 	fi
-	@scripts/scenario-runner/.venv/bin/python3 scripts/scenario-runner/runner.py --file $(FILE) $(ARGS)
+	@$(SCENARIO_VENV)/bin/python3 scripts/scenario-runner/runner.py --file $(FILE) $(ARGS)
 
 
 # ==========================================

@@ -96,7 +96,33 @@ How to run this beast locally:
 2. We rely heavily on [mise](https://mise.jdx.dev/) to pin our toolchains and CLIs so nobody has "works on my machine" issues.
 3. Kind, Minikube, or k3d handles the actual Kubernetes workloads.
 
-After running `mise install`, here are your lifesavers:
+On a fresh machine, `make deps` installs everything (needs curl and a running Docker):
+
+| Target | Installs |
+| --- | --- |
+| `deps-mise` | mise into `~/.local/bin` (pinned, sha256-checked), unless one is on PATH |
+| `deps-tools` | the tools in `mise.toml` and the protoc Go plugins |
+| `deps-go` | Go modules and gotestsum |
+| `deps-python` | `requirements-dev.lock` and the editable project, into mise's Python |
+| `deps-scenario` | the same lock into the scenario runner's venv |
+| `deps-cpp` | buildx if missing, then the C++ agent's builder image |
+
+Then activate mise in your shell, the Makefile calls `go`, `python3` and `tilt` directly. `make deps` puts mise in `~/.local/bin`, so in `~/.zshrc`:
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+eval "$(mise activate zsh)"
+```
+
+> [!NOTE]
+> **Engineering Judgement: dated Python locks**
+> `pyproject.toml` pins direct deps only. `make python-lock` (uv) writes a full lock, each package at its newest release before `PYTHON_LOCK_CUTOFF`: `requirements-dev.lock` for the host. It's installed with `--no-deps --only-binary=:all:` and then `pip check`, so nothing unpinned sneaks in. Rerun it after editing `pyproject.toml`.
+
+> [!NOTE]
+> **Test environment dependency: Docker VM size and buildx**
+> The first `make deps-cpp` compiles gRPC in Docker; Colima needs about 8 CPUs / 12 GiB (`colima start --cpu 8 --memory 12`), at 2 GiB the compiler gets OOM-killed. The agent Dockerfile uses `RUN --mount`, so it needs buildx. Colima with Homebrew's docker CLI has none, so `deps-buildx` puts the pinned release in `~/.docker/cli-plugins`.
+
+Then, here are your lifesavers:
 
 ```sh
 make dev-up            # Starts infra (Terraform) and aegis apps (Tilt)
@@ -400,7 +426,7 @@ Root-level test layout:
 
 To keep testing consistent, output clean, and performance highly optimized across local/CI, we enforce a few strict conventions:
 
-1. **Go Test Runner (`gotestsum`)**: We don't natively run `go test` because it can be messy. The `Makefile` auto-downloads `gotest.tools/gotestsum@latest` for all Go tests. You get beautifully formatted, colorized output and clean summaries, and we pass `--format standard-verbose` to make sure logs still stream in real-time.
+1. **Go Test Runner (`gotestsum`)**: We don't natively run `go test` because it can be messy. The `Makefile` runs `gotest.tools/gotestsum` at `GOTESTSUM_VERSION` (v1.13.0) for all Go tests. You get beautifully formatted, colorized output and clean summaries, and we pass `--format standard-verbose` to make sure logs still stream in real-time.
 2. **Python Test Runner (`pytest`)**: Our Python `Makefile` targets enforce `--color=yes` and `--log-cli-level=INFO` because nobody likes reading raw monochrome logs.
 3. **Optimized Kafka State Wiping**: Wiping state between tests by deleting and recreating Kafka topics is agonizingly slow. Instead, we use a custom Python script (`scripts/wipe_infra_state.py`) that queries `infra/kafka/topics.yaml` for partition limits and securely deletes records for *exactly* the scoped topics via `kafka-delete-records.sh` (e.g. `"kafka:aegis.postmortem.generated"`). It's easily 100x faster than tearing down topics or bouncing JVM containers.
 4. **Uniform Log Highlighting**: All internal test-progress prints (in both Python and Go) are normalized to use a bold `\033[36m[TEST: ...]\033[0m` Cyan prefix via unified helpers (`tests/integration/testutils/infra.go:LogInfo` and `scripts/wipe_infra_state.py:log_info`). This makes it trivially easy to spot your test boundaries inside the noisy async app logs.
@@ -420,7 +446,7 @@ To run tests individually while leveraging all our custom formatting and state c
 - **Start test infrastructure with HUD**: `make tilt-test-infra-up` (can be run manually before `make test-intg` to view the infrastructure spin-up via Tilt's interactive UI on port 10352)
 - **View integration test infra logs**: `make test-tilt-logs`
 - **Clear test ports manually**: `AEGIS_KUBE_CONTEXT="<context>" make clear-tilt-ports` (terminates any zombie processes occupying Tilt or test infra ports for the specified context)
-- **Run specific Go integration test**: `go run gotest.tools/gotestsum@latest --format standard-verbose -- ./services/sink -run TestSinkServiceIntegration_FileSink`
+- **Run specific Go integration test**: `go run gotest.tools/gotestsum@v1.13.0 --format standard-verbose -- -count=1 -tags=integration -run TestIntegration_SinkService_FileSink ./services/sink`
 - **Run a specific agent black-box test**: `make test-agent-intg PYTEST_FLAGS="-s -k test_gpu_mock_faults_come_from_nvml_mock_ctl"`
 - **Run specific Python integration test**: `PYTHONPATH=. python3 -m pytest -s --color=yes --log-cli-level=INFO tests/integration/composer/test_composer_integration.py`
   > **Note for Composer Tests:** The Composer integration test (`test_composer_integration.py`) generates a real postmortem using the local LLM and writes the resulting markdown file to `docs/services/composer/local/artifacts/` for manual inspection.
