@@ -1,11 +1,14 @@
-FROM python:3.13.13-slim-bookworm
+FROM python:3.13.18-slim-bookworm
 
 WORKDIR /workspace
-COPY pyproject.toml ./
+COPY pyproject.toml requirements.lock ./
+# runtime lock only (make python-lock), same install flags as make deps-python
 RUN --mount=type=cache,target=/root/.cache/pip \
     mkdir -p services/composer gen/python && touch services/__init__.py gen/__init__.py \
     && python -m pip install --upgrade pip==24.3.1 \
-    && python -m pip install -e . \
+    && python -m pip install --no-deps --only-binary=:all: -r requirements.lock \
+    && python -m pip install --no-deps --no-build-isolation -e . \
+    && python -m pip check \
     && useradd -m -u 10001 aegis
 
 COPY services/composer ./services/composer

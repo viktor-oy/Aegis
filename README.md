@@ -116,7 +116,7 @@ eval "$(mise activate zsh)"
 
 > [!NOTE]
 > **Engineering Judgement: dated Python locks**
-> `pyproject.toml` pins direct deps only. `make python-lock` (uv) writes a full lock, each package at its newest release before `PYTHON_LOCK_CUTOFF`: `requirements-dev.lock` for the host. It's installed with `--no-deps --only-binary=:all:` and then `pip check`, so nothing unpinned sneaks in. Rerun it after editing `pyproject.toml`.
+> `pyproject.toml` pins direct deps only. `make python-lock` (uv) writes two full locks, each package at its newest release before `PYTHON_LOCK_CUTOFF`: `requirements-dev.lock` for the host and `requirements.lock` (runtime only, no pytest/mypy/ruff) for the composer image. Both are installed with `--no-deps --only-binary=:all:` and then `pip check`, so nothing unpinned sneaks in. Rerun it after editing `pyproject.toml`.
 
 > [!NOTE]
 > **Test environment dependency: Docker VM size and buildx**

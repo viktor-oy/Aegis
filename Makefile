@@ -109,8 +109,10 @@ deps-buildx:
 	install -m 0755 "$$tmp/docker-buildx" "$$dir/docker-buildx"; \
 	docker buildx version
 
-# rerun after editing pyproject.toml
+# rerun after editing pyproject.toml. requirements.lock = runtime only, for the composer image
 python-lock: deps-tools
+	$(MISE) exec -- uv pip compile pyproject.toml --upgrade --universal --python-version 3.13 \
+		--exclude-newer $(PYTHON_LOCK_CUTOFF) -o requirements.lock
 	$(MISE) exec -- uv pip compile pyproject.toml --upgrade --extra dev --universal --python-version 3.13 \
 		--exclude-newer $(PYTHON_LOCK_CUTOFF) -o requirements-dev.lock
 

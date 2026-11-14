@@ -49,13 +49,13 @@ docker_build_with_restart(
     'aegis-composer',
     '.',
     dockerfile='services/composer/Dockerfile',
-    only=['services/composer', 'services/pkg', 'contracts/redaction', 'pyproject.toml'],
+    only=['services/composer', 'services/pkg', 'contracts/redaction', 'pyproject.toml', 'requirements.lock'],
     entrypoint=['python', '-m', 'services.composer'],
     live_update=[
-        sync('pyproject.toml', '/workspace/pyproject.toml'),
+        # a lock change needs a rebuild (the image runs as non-root)
+        fall_back_on(['pyproject.toml', 'requirements.lock']),
         sync('services/composer', '/workspace/services/composer'),
         sync('services/pkg', '/workspace/services/pkg'),
-        run('python -m pip install -e .', trigger=['pyproject.toml']),
     ],
 )
 
