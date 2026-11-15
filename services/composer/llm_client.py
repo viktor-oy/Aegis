@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 import os
 import re
 from dataclasses import dataclass
-from typing import Protocol, Optional
+from typing import Protocol
 
 from services.pkg.pylogger.logger import logger
+
 
 class InferenceClient(Protocol):
     model: str
@@ -20,7 +20,7 @@ class InferenceClient(Protocol):
 class InferenceConfig:
     base_url: str
     model: str
-    api_key: Optional[str] = None
+    api_key: str | None = None
     timeout_seconds: float = 120.0
     temperature: float = 0.2
     # short body, the evidence goes in the appendix
@@ -29,7 +29,8 @@ class InferenceConfig:
     @classmethod
     def from_env(cls) -> InferenceConfig:
         return cls(
-            base_url=os.getenv("AEGIS_LLM_BASE_URL") or "http://vllm.aegis-system.svc.cluster.local:8000",
+            base_url=os.getenv("AEGIS_LLM_BASE_URL")
+            or "http://vllm.aegis-system.svc.cluster.local:8000",
             model=os.getenv("AEGIS_LLM_MODEL") or "meta-llama/Llama-3.1-8B-Instruct",
             api_key=os.getenv("AEGIS_LLM_API_KEY") or None,
             timeout_seconds=float(os.getenv("AEGIS_LLM_TIMEOUT_SECONDS") or "120"),
@@ -67,8 +68,16 @@ class OpenAICompatibleInferenceClient:
         import httpx
 
         url = f"{self.config.base_url.rstrip('/')}/chat/completions"
-        logger.info(f"Making LLM request to {url} for incident {incident_id}", extra={"component": "LLM_CLIENT", "event": "LLM_REQUEST", "incident_id": incident_id, "url": url})
-        
+        logger.info(
+            f"Making LLM request to {url} for incident {incident_id}",
+            extra={
+                "component": "LLM_CLIENT",
+                "event": "LLM_REQUEST",
+                "incident_id": incident_id,
+                "url": url,
+            },
+        )
+
         async with httpx.AsyncClient(timeout=self.config.timeout_seconds) as client:
             response = await client.post(
                 url,

@@ -9,7 +9,8 @@ from services.composer.service import GeneratedPostmortem
 
 
 async def run_health_test() -> None:
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         response = await client.get("/health")
         assert response.status_code == 200
         assert response.json() == {"status": "ok"}
@@ -36,12 +37,14 @@ async def run_compose_test() -> None:
             "diagnostic_event": {
                 "incident_id": "inc-api",
                 "worker_id": "worker-api",
-                "payload": {"severity": "low"}
+                "payload": {"severity": "low"},
             },
-            "guidance": {}
+            "guidance": {},
         }
-        
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+
+        transport = httpx.ASGITransport(app=app)
+
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             response = await client.post("/compose", json=req)
         assert response.status_code == 200
         

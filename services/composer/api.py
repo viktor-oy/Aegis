@@ -1,18 +1,17 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, suppress
-from typing import Any, Optional
+from typing import Any
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
+from services.pkg.pylogger.logger import logger
 
 from .llm_client import build_inference_client
 from .service import ComposerService
 
-from services.pkg.pylogger.logger import logger
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
@@ -34,7 +33,7 @@ app = FastAPI(
 
 class ComposeRequest(BaseModel):
     diagnostic_event: dict[str, Any]
-    guidance: Optional[dict[str, Any]] = None
+    guidance: dict[str, Any] | None = None
 
 
 class ComposeResponse(BaseModel):
@@ -57,7 +56,14 @@ def health() -> dict[str, str]:
         if task.cancelled():
             raise HTTPException(status_code=503, detail="Kafka consumer loop cancelled")
         elif task.exception():
-            logger.error(f"Kafka loop crashed: {task.exception()}", extra={"component": "API_HEALTH", "event": "KAFKA_LOOP_CRASHED", "error": str(task.exception())})
+            logger.error(
+                f"Kafka loop crashed: {task.exception()}",
+                extra={
+                    "component": "API_HEALTH",
+                    "event": "KAFKA_LOOP_CRASHED",
+                    "error": str(task.exception()),
+                },
+            )
             raise HTTPException(status_code=503, detail=f"Kafka loop crashed: {task.exception()}")
         else:
             raise HTTPException(status_code=503, detail="Kafka loop finished unexpectedly")
@@ -68,7 +74,11 @@ def health() -> dict[str, str]:
 async def compose_postmortem(req: ComposeRequest) -> ComposeResponse:
     logger.info(
         "Received synchronous compose request",
-        extra={"component": "API", "event": "COMPOSE_REQUEST", "incident_id": req.diagnostic_event.get("incident_id")},
+        extra={
+            "component": "API",
+            "event": "COMPOSE_REQUEST",
+            "incident_id": req.diagnostic_event.get("incident_id"),
+        },
     )
     service = get_composer_service()
     generated = await service.compose(req.diagnostic_event, req.guidance)

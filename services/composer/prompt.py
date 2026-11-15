@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Optional
+from typing import Any
 
 from .artifacts import gpu_context_block, prompt_payload
 
@@ -20,7 +20,7 @@ def build_prompt(
     diagnostic_event: dict[str, object], 
     sys_arch: str = "",
     format_prompt: str = "",
-    guidance: Optional[dict[str, object]] = None,
+    guidance: dict[str, object] | None = None,
     label_worker_id: str = "Worker ID",
     label_incident_id: str = "Incident ID",
     label_event_id: str = "Event ID",
@@ -35,7 +35,8 @@ def build_prompt(
     sections = "\n".join(f"- {section}" for section in REQUIRED_SECTIONS)
     return (
         "Write an incident postmortem for Aegis.\n"
-        "This is an initial, pre-fix postmortem. The issue has just emerged and is NOT yet resolved. Focus on immediate diagnosis.\n\n"
+        "This is an initial, pre-fix postmortem. The issue has just emerged and is NOT yet "
+        "resolved. Focus on immediate diagnosis.\n\n"
         "### Context Data\n"
         f"{label_event_id}: {event_id}\n"
         f"{label_incident_id}: {incident_id}\n"
@@ -63,6 +64,7 @@ def build_prompt(
         f"{gpu_context_block(payload, artifact_inline_limit)}\n\n"
         "### Diagnostic JSON:\n"
         f"{json.dumps(prompt_payload(payload), sort_keys=True, indent=2)}\n\n"
-        "Do not invent cloud providers, clusters, or teams that are not present in the diagnostics. Stop generating once the last section is completed.\n"
+        "Do not invent cloud providers, clusters, or teams that are not present in the "
+        "diagnostics. Stop generating once the last section is completed.\n"
     )
 

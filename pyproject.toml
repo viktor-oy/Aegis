@@ -41,6 +41,11 @@ python_version = "3.13"
 strict = true
 packages = ["services.composer"]
 
+# aiokafka ships no type hints
+[[tool.mypy.overrides]]
+module = ["aiokafka", "aiokafka.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "--strict-markers --cov=services --cov-report=term-missing"

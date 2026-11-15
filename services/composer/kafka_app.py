@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import os
 from dataclasses import dataclass
 from uuid import uuid4
+
+from services.pkg.pylogger.logger import logger
 
 from .llm_client import build_inference_client
 from .service import ComposerService
@@ -31,9 +32,6 @@ class KafkaComposerConfig:
         )
 
 
-from services.pkg.pylogger.logger import logger
-
-
 class KafkaComposerApp:
     def __init__(self, kafka_config: KafkaComposerConfig, service: ComposerService) -> None:
         self.kafka_config = kafka_config
@@ -50,15 +48,31 @@ class KafkaComposerApp:
             auto_offset_reset=self.kafka_config.auto_offset_reset,
         )
         producer = AIOKafkaProducer(bootstrap_servers=self.kafka_config.bootstrap_servers)
-        
-        logger.info(f"Starting Kafka consumer on {self.kafka_config.bootstrap_servers}, topic: {self.kafka_config.input_topic}", extra={"component": "KAFKA", "event": "CONSUMER_START", "bootstrap_servers": self.kafka_config.bootstrap_servers, "topic": self.kafka_config.input_topic})
+
+        logger.info(
+            f"Starting Kafka consumer on {self.kafka_config.bootstrap_servers}, "
+            f"topic: {self.kafka_config.input_topic}",
+            extra={
+                "component": "KAFKA",
+                "event": "CONSUMER_START",
+                "bootstrap_servers": self.kafka_config.bootstrap_servers,
+                "topic": self.kafka_config.input_topic,
+            },
+        )
         await consumer.start()
         await producer.start()
         try:
             async for message in consumer:
                 event = json.loads(message.value.decode("utf-8"))
                 incident_id = event.get("incident_id")
-                logger.info(f"Received diagnostic event for incident {incident_id}", extra={"component": "KAFKA", "event": "RECEIVE_EVENT", "incident_id": incident_id})
+                logger.info(
+                    f"Received diagnostic event for incident {incident_id}",
+                    extra={
+                        "component": "KAFKA",
+                        "event": "RECEIVE_EVENT",
+                        "incident_id": incident_id,
+                    },
+                )
                 while True:
                     try:
                         generated = await self.service.compose(event)
@@ -68,11 +82,28 @@ class KafkaComposerApp:
                             json.dumps(output, sort_keys=True).encode("utf-8"),
                             key=generated.incident_id.encode("utf-8"),
                         )
-                        logger.info(f"Successfully generated and published postmortem for {incident_id}", extra={"component": "KAFKA", "event": "PUBLISH_SUCCESS", "incident_id": incident_id})
+                        logger.info(
+                            f"Successfully generated and published postmortem for {incident_id}",
+                            extra={
+                                "component": "KAFKA",
+                                "event": "PUBLISH_SUCCESS",
+                                "incident_id": incident_id,
+                            },
+                        )
                         await consumer.commit()
                         break
                     except Exception as e:
-                        logger.error(f"Failed to process event for incident {incident_id}: {e}. Retrying in 5 seconds...", exc_info=True, extra={"component": "KAFKA", "event": "PROCESS_ERR", "incident_id": incident_id, "error": str(e)})
+                        logger.error(
+                            f"Failed to process event for incident {incident_id}: {e}. "
+                            "Retrying in 5 seconds...",
+                            exc_info=True,
+                            extra={
+                                "component": "KAFKA",
+                                "event": "PROCESS_ERR",
+                                "incident_id": incident_id,
+                                "error": str(e),
+                            },
+                        )
                         await asyncio.sleep(5)
         finally:
             await consumer.stop()
