@@ -44,11 +44,12 @@ func (h *DevHandler) Handle(ctx context.Context, r slog.Record) error {
 	var attrs []string
 
 	r.Attrs(func(a slog.Attr) bool {
-		if a.Key == "component" {
+		switch a.Key {
+		case "component":
 			component = a.Value.String()
-		} else if a.Key == "event" {
+		case "event":
 			event = a.Value.String()
-		} else {
+		default:
 			attrs = append(attrs, fmt.Sprintf("%s=%q", a.Key, a.Value.String()))
 		}
 		return true

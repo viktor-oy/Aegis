@@ -19,7 +19,6 @@ type KafkaPublisher struct {
 func NewKafkaPublisher(brokers []string) *KafkaPublisher {
 	dialer := &net.Dialer{
 		Timeout:   10 * time.Second,
-		DualStack: true,
 		KeepAlive: 30 * time.Second,
 	}
 

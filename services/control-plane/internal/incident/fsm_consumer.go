@@ -118,7 +118,7 @@ func (c *FSMConsumer) handlePostmortemGenerated(ctx context.Context, topic strin
 		slog.Debug("could not acquire lock for postmortem generated, skipping", "worker_id", workerID, "error_type", errorType)
 		return nil
 	}
-	defer c.store.ReleaseFSMLock(ctx, workerID, errorType, incidentID)
+	defer func() { _ = c.store.ReleaseFSMLock(ctx, workerID, errorType, incidentID) }()
 
 	if err := CheckDLQMarker(ctx, c.store, "Attempting to process postmortem generated event. Checking DLQ Marker.", "FSM_CONSUMER", "process_postmortem_generated", workerID, errorType, incidentID, correlationID); err != nil {
 		return nil
@@ -230,7 +230,7 @@ func (c *FSMConsumer) handleDeliveryStatus(ctx context.Context, topic string, pa
 			slog.Debug("could not acquire lock for delivery status, skipping", "worker_id", workerID, "error_type", errorType)
 			return nil
 		}
-		defer c.store.ReleaseFSMLock(ctx, workerID, errorType, incidentID)
+		defer func() { _ = c.store.ReleaseFSMLock(ctx, workerID, errorType, incidentID) }()
 	}
 
 	if err := CheckDLQMarker(ctx, c.store, "Attempting to process delivery status event. Checking DLQ Marker.", "FSM_CONSUMER", "process_delivery_status", workerID, errorType, incidentID, payload.CorrelationID); err != nil {

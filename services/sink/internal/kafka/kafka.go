@@ -20,7 +20,6 @@ type Publisher struct {
 func NewPublisher(brokers []string) *Publisher {
 	dialer := &net.Dialer{
 		Timeout:   10 * time.Second,
-		DualStack: true,
 		KeepAlive: 30 * time.Second,
 	}
 

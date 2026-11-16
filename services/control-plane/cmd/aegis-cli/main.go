@@ -74,9 +74,6 @@ func main() {
 	for _, arg := range os.Args[2:] {
 		if strings.HasPrefix(arg, "-") {
 			flagsOnly = append(flagsOnly, arg)
-			if arg == "--state" || arg == "-state" || arg == "--etcd-urls" || arg == "-etcd-urls" || arg == "--kafka-brokers" || arg == "-kafka-brokers" || arg == "--usecase" || arg == "-usecase" {
-				// We'll let flag.Parse handle the actual value parsing, this is just to prevent breaking positionals
-			}
 		} else {
 			// If the previous argument was a flag that requires a value, this is its value, not a positional.
 			if len(flagsOnly) > 0 {

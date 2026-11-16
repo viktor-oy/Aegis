@@ -10,11 +10,7 @@ import (
 )
 
 func TestFileSink_Deliver(t *testing.T) {
-	tempDir, err := os.MkdirTemp("", "aegis-filesink-test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(tempDir)
+	tempDir := t.TempDir()
 
 	sink := &FileSink{
 		Directory: tempDir,

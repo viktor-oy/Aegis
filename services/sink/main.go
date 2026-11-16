@@ -96,7 +96,7 @@ func main() {
 	}
 
 	publisher := aegiskafka.NewPublisher(cfg.KafkaBrokers)
-	defer publisher.Close()
+	defer func() { _ = publisher.Close() }()
 
 	worker := delivery.NewWorker(activeSinks, publisher, 3)
 
@@ -109,7 +109,6 @@ func main() {
 
 	dialer := &net.Dialer{
 		Timeout:   10 * time.Second,
-		DualStack: true,
 		KeepAlive: 30 * time.Second,
 	}
 
@@ -120,11 +119,10 @@ func main() {
 		StartOffset: kafka.FirstOffset,
 		Dialer:      &kafka.Dialer{
 			Timeout:   dialer.Timeout,
-			DualStack: dialer.DualStack,
 			KeepAlive: dialer.KeepAlive,
 		},
 	})
-	defer reader.Close()
+	defer func() { _ = reader.Close() }()
 
 	go consumeKafka(ctx, reader, worker)
 
@@ -196,12 +194,12 @@ func startHTTPServer(worker *delivery.Worker) {
 
 	mux.HandleFunc("/docs", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write([]byte(swaggerHTML))
+		_, _ = w.Write([]byte(swaggerHTML))
 	})
 
 	mux.HandleFunc("/openapi.yaml", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/yaml")
-		w.Write([]byte(openAPIYaml))
+		_, _ = w.Write([]byte(openAPIYaml))
 	})
 
 	mux.HandleFunc("/test-delivery", func(w http.ResponseWriter, r *http.Request) {
@@ -220,7 +218,7 @@ func startHTTPServer(worker *delivery.Worker) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(results)
+		_ = json.NewEncoder(w).Encode(results)
 	})
 
 	port := os.Getenv("AEGIS_HTTP_PORT")

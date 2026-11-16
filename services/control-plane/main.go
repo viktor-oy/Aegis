@@ -51,7 +51,7 @@ func main() {
 			slog.Error("failed to create trace file", "component", "MAIN", "event", "TRACE_ERR", "error", err)
 			os.Exit(1)
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		if err := trace.Start(f); err != nil {
 			slog.Error("failed to start trace", "component", "MAIN", "event", "TRACE_ERR", "error", err)
 			os.Exit(1)
@@ -319,7 +319,6 @@ func requireEnv(key string) string {
 func fsmConsumerLoop(ctx context.Context, consumer *incident.FSMConsumer, brokers []string, groupID string) {
 	dialer := &net.Dialer{
 		Timeout:   10 * time.Second,
-		DualStack: true,
 		KeepAlive: 30 * time.Second,
 	}
 
@@ -338,11 +337,10 @@ func fsmConsumerLoop(ctx context.Context, consumer *incident.FSMConsumer, broker
 				StartOffset: kafkago.FirstOffset,
 				Dialer: &kafkago.Dialer{
 					Timeout:   dialer.Timeout,
-					DualStack: dialer.DualStack,
 					KeepAlive: dialer.KeepAlive,
 				},
 			})
-			defer reader.Close()
+			defer func() { _ = reader.Close() }()
 
 			for {
 				m, err := reader.FetchMessage(ctx)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -48,19 +47,6 @@ func GetWorkerForCP(t *testing.T, targetCP string, nodeIDs []string) string {
 	}
 	t.Fatalf("failed to find a worker for %s", targetCP)
 	return ""
-}
-
-func getFreePort() (int, error) {
-	addr, err := net.ResolveTCPAddr("tcp", "localhost:0")
-	if err != nil {
-		return 0, err
-	}
-	l, err := net.ListenTCP("tcp", addr)
-	if err != nil {
-		return 0, err
-	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port, nil
 }
 
 // startCPNode executes the pre-compiled control plane binary as a child process.
@@ -127,8 +113,9 @@ func teardownCPNode(cmd *exec.Cmd) {
 	}
 	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
 
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	// exit status doesn't matter on teardown
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
 
 	select {
 	case <-done:
@@ -154,7 +141,7 @@ func waitForCPReady(grpcAddr string, cmd *exec.Cmd, stderrBuf *strings.Builder, 
 				ready = true
 				break
 			}
-			conn.Close()
+			_ = conn.Close()
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
@@ -204,7 +191,7 @@ func (f *CPTestClusterFactory) StartCluster(t *testing.T) []aegisv1.ControlPlane
 			}
 			panic(fmt.Sprintf("failed to create temp file for binary: %v", err))
 		}
-		binFile.Close() // close immediately so go build can write it
+		_ = binFile.Close() // go build writes it
 		f.binPath = binFile.Name()
 
 		buildCmd := exec.Command("go", "build", "-o", f.binPath, mainPath)

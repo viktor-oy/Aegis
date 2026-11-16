@@ -3,7 +3,6 @@ package incident
 import (
 	"context"
 	"github.com/aegis/aegis/services/control-plane/internal/testutil"
-	"os"
 	"testing"
 	"time"
 
@@ -191,8 +190,7 @@ func TestWatchdog_CorruptMarkerDetection(t *testing.T) {
 }
 
 func TestWatchdog_IntervalConfiguration(t *testing.T) {
-	os.Setenv("AEGIS_FSM_WATCHDOG_INTERVAL_SECONDS", "60")
-	defer os.Unsetenv("AEGIS_FSM_WATCHDOG_INTERVAL_SECONDS")
+	t.Setenv("AEGIS_FSM_WATCHDOG_INTERVAL_SECONDS", "60")
 
 	store := testutil.NewMockStore()
 	pub := &testutil.MockPublisher{}
