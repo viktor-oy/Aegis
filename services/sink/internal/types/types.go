@@ -3,13 +3,13 @@ package types
 import "time"
 
 type Postmortem struct {
-	IncidentID    string            `json:"incident_id"`
-	WorkerID      string            `json:"worker_id"`
-	Markdown      string            `json:"markdown"`
-	Severity      string            `json:"severity"`
-	GeneratedAt   time.Time         `json:"generated_at"`
-	CorrelationID string            `json:"correlation_id"`
-	Metadata      map[string]any    `json:"metadata"`
+	IncidentID    string         `json:"incident_id"`
+	WorkerID      string         `json:"worker_id"`
+	Markdown      string         `json:"markdown"`
+	Severity      string         `json:"severity"`
+	GeneratedAt   time.Time      `json:"generated_at"`
+	CorrelationID string         `json:"correlation_id"`
+	Metadata      map[string]any `json:"metadata"`
 }
 
 type Result struct {

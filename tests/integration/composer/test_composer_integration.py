@@ -74,7 +74,7 @@ async def run_test() -> None:
         InferenceConfig(
             base_url="http://localhost:31435/v1",
             model=os.environ.get("OLLAMA_MODEL", "qwen2.5:0.5b"),
-            timeout_seconds=240.0
+            timeout_seconds=240.0,
         )
     )
     service = ComposerService(llm_client)
@@ -91,7 +91,7 @@ async def run_test() -> None:
                 "Temperature reached 90C which exceeds the 85C threshold "
                 "for 3 consecutive readings."
             ),
-        }
+        },
     }
 
     output_event = await compose_via_kafka(service, diagnostic_event, timeout=180.0)
@@ -107,6 +107,7 @@ async def run_test() -> None:
 
     # Write markdown artifact to disk
     from pathlib import Path
+
     artifact_dir = Path("docs/services/composer/local/artifacts")
     artifact_dir.mkdir(parents=True, exist_ok=True)
     artifact_path = artifact_dir / f"{incident_id}.md"

@@ -17,7 +17,7 @@ REQUIRED_SECTIONS = [
 
 
 def build_prompt(
-    diagnostic_event: dict[str, object], 
+    diagnostic_event: dict[str, object],
     sys_arch: str = "",
     format_prompt: str = "",
     guidance: dict[str, object] | None = None,
@@ -67,4 +67,3 @@ def build_prompt(
         "Do not invent cloud providers, clusters, or teams that are not present in the "
         "diagnostics. Stop generating once the last section is completed.\n"
     )
-

@@ -45,6 +45,7 @@ def load_prompt_string(env_var: str, default_file_path: str, name: str) -> str:
             )
             return ""
 
+
 @dataclass(frozen=True)
 class GeneratedPostmortem:
     event_type: str
@@ -89,7 +90,7 @@ class ComposerService:
         self.label_worker_id = os.getenv("POSTMORTEM_LABEL_WORKER_ID", "Worker ID")
         self.label_incident_id = os.getenv("POSTMORTEM_LABEL_INCIDENT_ID", "Incident ID")
         self.label_event_id = os.getenv("POSTMORTEM_LABEL_EVENT_ID", "Event ID")
-        
+
         prompts_dir = Path(__file__).parent / "prompts"
         self.sys_arch = load_prompt_string(
             "AEGIS_COMPOSER_SYS_ARCH_PROMPT",
@@ -110,7 +111,7 @@ class ComposerService:
         incident_id = str(diagnostic_event["incident_id"])
         worker_id = str(diagnostic_event["worker_id"])
         correlation_id = str(diagnostic_event.get("correlation_id", ""))
-        
+
         raw_payload = diagnostic_event.get("payload", {})
         payload = raw_payload if isinstance(raw_payload, dict) else {}
         artifacts = artifacts_of(payload)
@@ -139,8 +140,12 @@ class ComposerService:
         if guarded.hits:
             logger.warning(
                 f"Redaction guard scrubbed {guarded.hits} values from the prompt",
-                extra={"component": "COMPOSER_SERVICE", "event": "PROMPT_REDACTED",
-                       "incident_id": incident_id, "counts": guarded.counts},
+                extra={
+                    "component": "COMPOSER_SERVICE",
+                    "event": "PROMPT_REDACTED",
+                    "incident_id": incident_id,
+                    "counts": guarded.counts,
+                },
             )
 
         logger.info(
@@ -163,8 +168,11 @@ class ComposerService:
         if echoed:
             logger.warning(
                 f"Removed {echoed} artifact echo(es) the model wrote",
-                extra={"component": "COMPOSER_SERVICE", "event": "ARTIFACT_ECHO_REMOVED",
-                       "incident_id": incident_id},
+                extra={
+                    "component": "COMPOSER_SERVICE",
+                    "event": "ARTIFACT_ECHO_REMOVED",
+                    "incident_id": incident_id,
+                },
             )
 
         logger.info(
@@ -237,4 +245,3 @@ class ComposerService:
                 "redactions": {"prompt": guarded.hits, "appendix": appendix_redactions},
             },
         )
- 

@@ -175,7 +175,5 @@ def build_inference_client(config: InferenceConfig | None = None) -> InferenceCl
             failure=(os.getenv("AEGIS_COMPOSER_SIM_FAILURE") or "none").strip().lower(),
         )
     if mode != "live":
-        raise ValueError(
-            f"AEGIS_COMPOSER_INFERENCE_MODE must be live or simulated, got {mode!r}"
-        )
+        raise ValueError(f"AEGIS_COMPOSER_INFERENCE_MODE must be live or simulated, got {mode!r}")
     return OpenAICompatibleInferenceClient(config or InferenceConfig.from_env())

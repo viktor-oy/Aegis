@@ -12,12 +12,12 @@ import (
 )
 
 type MockStore struct {
-	mu           sync.Mutex
-	leases       map[string]lease
-	locks        map[string]lock
-	workerStates   map[string]membership.WorkerState
-	dlqMarkers     map[string]string
-	deferredEvents map[string]deferredEvent
+	mu               sync.Mutex
+	leases           map[string]lease
+	locks            map[string]lock
+	workerStates     map[string]membership.WorkerState
+	dlqMarkers       map[string]string
+	deferredEvents   map[string]deferredEvent
 	acquireLockCalls int
 }
 
@@ -38,11 +38,11 @@ type lock struct {
 
 func NewMockStore() *MockStore {
 	return &MockStore{
-		leases:         map[string]lease{},
-		locks:          map[string]lock{},
-		workerStates:   map[string]membership.WorkerState{},
-		dlqMarkers:     map[string]string{},
-		deferredEvents: map[string]deferredEvent{},
+		leases:           map[string]lease{},
+		locks:            map[string]lock{},
+		workerStates:     map[string]membership.WorkerState{},
+		dlqMarkers:       map[string]string{},
+		deferredEvents:   map[string]deferredEvent{},
 		acquireLockCalls: 0,
 	}
 }
@@ -217,10 +217,10 @@ func (s *MockStore) DeleteDeferredEvent(_ context.Context, workerID string, erro
 func (s *MockStore) ScanExpiringDeferredEvents(_ context.Context, tolerance time.Duration) ([]membership.WorkerState, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	
+
 	now := time.Now()
 	var states []membership.WorkerState
-	
+
 	for key, event := range s.deferredEvents {
 		ttl := event.expiresAt.Sub(now)
 		if ttl >= 0 && ttl < tolerance {

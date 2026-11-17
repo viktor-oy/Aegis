@@ -96,18 +96,18 @@ func EnsureKafkaTopics(t *testing.T, topics []string, partitions int) {
 	} else {
 		fmt.Printf("📖 Creating Kafka topics %v with %d partitions...\n", topics, partitions)
 	}
-	
+
 	rootDir := GetProjectRoot(t)
 	scriptPath := filepath.Join(rootDir, "scripts", "ensure_kafka_topics.py")
-	
+
 	args := []string{scriptPath, "--brokers", strings.Join(DefaultKafkaBrokers, ","), "--partitions", fmt.Sprint(partitions)}
 	args = append(args, topics...)
-	
+
 	cmd := exec.Command("mise", append([]string{"exec", "--", "python"}, args...)...)
 	cmd.Dir = rootDir
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	
+
 	if err := cmd.Run(); err != nil {
 		if t != nil {
 			t.Fatalf("Failed to create topics via python script: %v", err)

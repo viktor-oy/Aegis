@@ -30,4 +30,3 @@ def validate_postmortem(markdown: str, incident_id: str, worker_id: str) -> Vali
         if name in markdown:
             errors.append(f"contains likely hallucinated infrastructure name: {name}")
     return ValidationResult(ok=not errors, errors=errors)
-

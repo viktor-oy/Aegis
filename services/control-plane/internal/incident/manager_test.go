@@ -182,7 +182,6 @@ func TestValidTransitionMatrix(t *testing.T) {
 	}
 }
 
-
 func TestHandleDetection_MissedHeartbeatReason(t *testing.T) {
 	store := testutil.NewMockStore()
 	pub := &testutil.MockPublisher{}

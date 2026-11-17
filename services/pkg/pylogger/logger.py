@@ -45,11 +45,11 @@ class AegisDevFormatter(logging.Formatter):
         time_str = self.formatTime(record, "%Y-%m-%d %H:%M:%S") + f".{int(record.msecs):03d}"
         levelname = "WARN" if record.levelname == "WARNING" else record.levelname
         level_str = f"[{levelname:<5}]"
-        
+
         prefix = f"{time_str} {level_str}"
         if self.instance_id:
             prefix += f" [{self.instance_id}]"
-            
+
         if component:
             prefix += f" [{component.upper():<15}]"
         if event:
@@ -66,6 +66,7 @@ class AegisDevFormatter(logging.Formatter):
             msg += " " + " ".join(extras)
 
         return f"{prefix} | {msg}"
+
 
 class AegisJsonFormatter(logging.Formatter):
     def __init__(self, instance_id: str | None = None, *args: Any, **kwargs: Any) -> None:
@@ -86,7 +87,7 @@ class AegisJsonFormatter(logging.Formatter):
         event = getattr(record, "event", None)
         if event:
             log_record["event"] = event
-            
+
         if self.instance_id:
             log_record["instance_id"] = self.instance_id
 
@@ -96,7 +97,7 @@ class AegisJsonFormatter(logging.Formatter):
 
         if record.exc_info:
             log_record["exc_info"] = self.formatException(record.exc_info)
-            
+
         return json.dumps(log_record)
 
 
@@ -104,24 +105,25 @@ def setup_logger(debug: bool = False) -> logging.Logger:
     instance_id = os.environ.get("AEGIS_CP_ID") or os.environ.get("AEGIS_WORKER_ID")
     if not instance_id:
         import socket
+
         instance_id = socket.gethostname()
 
     level = logging.DEBUG if debug else logging.INFO
     root_logger = logging.getLogger()
-    
+
     # Remove any existing handlers
     if root_logger.hasHandlers():
         root_logger.handlers.clear()
-        
+
     root_logger.setLevel(level)
     handler = logging.StreamHandler(sys.stdout)
-    
+
     fmt = os.environ.get("LOG_FORMAT", "text")
     if fmt.lower() == "json":
         handler.setFormatter(AegisJsonFormatter(instance_id=instance_id))
     else:
         handler.setFormatter(AegisDevFormatter(instance_id=instance_id))
-        
+
     root_logger.addHandler(handler)
     return root_logger
 

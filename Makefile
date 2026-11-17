@@ -19,14 +19,14 @@ export AEGIS_KUBE_CONTEXT
 export AEGIS_TEST_VERBOSE
 export AEGIS_DEBUG
 
-.PHONY: help lint test test-unit test-intg tilt-infra-up proto docs-check tf-init tf-up tf-down dev-up init-kafka \
+.PHONY: help lint format test test-unit test-intg tilt-infra-up proto docs-check tf-init tf-up tf-down dev-up init-kafka \
 	deps deps-mise deps-tools deps-go deps-python deps-scenario deps-cpp deps-buildx python-lock \
 	agent-builder agent-proto agent-build agent-test agent-asan agent-tsan agent-tidy agent-fuzz agent-bench \
 	agent-format agent-format-check agent-image tilt-gpu-mock-up gpu-mock-ctl
 
 help:
 	@printf '%s\n' "Setup:         deps (= deps-tools deps-go deps-python deps-scenario deps-cpp) python-lock"
-	@printf '%s\n' "Aegis targets: lint test test-unit test-intg test-agent test-control-plane test-composer test-sink dev-up tilt-infra-up proto docs-check init-kafka scenario"
+	@printf '%s\n' "Aegis targets: lint format test test-unit test-intg test-agent test-control-plane test-composer test-sink dev-up tilt-infra-up proto docs-check init-kafka scenario"
 	@printf '%s\n' "C++ agent:     agent-build agent-test agent-asan agent-tsan agent-tidy agent-fuzz agent-bench agent-proto agent-format agent-image"
 	@printf '%s\n' "GPU mock:      tilt-gpu-mock-up gpu-mock-ctl ARGS='fail --gpu 0 --mode lost'"
 
@@ -123,8 +123,13 @@ python-lock: deps-tools
 
 lint: agent-format-check
 	ruff check services tests
+	ruff format --check services tests
 	mypy services/composer
 	golangci-lint run ./services/... ./tests/...
+
+format: agent-format
+	ruff format services tests
+	golangci-lint fmt ./services/... ./tests/...
 
 test: test-agent test-control-plane test-composer test-sink
 

@@ -1,0 +1,6 @@
+version: "2"
+
+# linters stay on the default set; this only adds the gofmt check
+formatters:
+  enable:
+    - gofmt

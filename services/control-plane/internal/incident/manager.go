@@ -261,4 +261,3 @@ func (m *Manager) publish(ctx context.Context, topic string, eventType string, i
 	env := kafka.NewEnvelope(eventType, inc, m.producer, causationID, payload, time.Now())
 	return m.publisher.Publish(ctx, topic, env)
 }
-

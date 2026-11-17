@@ -122,4 +122,3 @@ async def run_from_env() -> None:
 def main() -> int:
     asyncio.run(run_from_env())
     return 0
-

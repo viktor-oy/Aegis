@@ -16,12 +16,14 @@ from .service import ComposerService
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     from .kafka_app import run_from_env
+
     task = asyncio.create_task(run_from_env())
     app.state.kafka_task = task
     yield
     task.cancel()
     with suppress(asyncio.CancelledError):
         await task
+
 
 app = FastAPI(
     title="Aegis Composer",

@@ -38,9 +38,9 @@ func TestMain(m *testing.M) {
 	incident.TopicDeliveryDLQ = testTopicDeliveryDLQ
 
 	extraEnv := map[string]string{
-		"AEGIS_TOPIC_POSTMORTEM_GENERATED": testTopicPostmortemGenerated,
-		"AEGIS_TOPIC_DELIVERY_STATUS":      testTopicDeliveryStatus,
-		"AEGIS_TOPIC_DELIVERY_DLQ":         testTopicDeliveryDLQ,
+		"AEGIS_TOPIC_POSTMORTEM_GENERATED":    testTopicPostmortemGenerated,
+		"AEGIS_TOPIC_DELIVERY_STATUS":         testTopicDeliveryStatus,
+		"AEGIS_TOPIC_DELIVERY_DLQ":            testTopicDeliveryDLQ,
 		"AEGIS_FSM_WATCHDOG_INTERVAL_SECONDS": "1",
 		"AEGIS_GRPC_MAX_MSG_SIZE":             "10485760", // 10MB to test oversized Kafka payloads safely
 	}
@@ -579,7 +579,6 @@ func TestIntegration_Incident_FSMOutOfOrderDeferral(t *testing.T) {
 			deferredFound = true
 			break
 		}
-
 
 		time.Sleep(200 * time.Millisecond)
 	}

@@ -16,15 +16,12 @@ def check_ready():
     return wait_for_infra("intg-test", timeout_seconds=2)
 
 
-
-
-
 def main():
     print("\033[36mBootstrapping testing workflow...\033[0m", flush=True)
-    
+
     env = os.environ.copy()
     env["AEGIS_KUBE_CONTEXT"] = "kind-aegis-intg-test"
-    
+
     if check_ready():
         print("\033[36mInfrastructure already running.\033[0m", flush=True)
         try:
@@ -136,8 +133,6 @@ def main():
                 flush=True,
             )
             raise Exception("Infrastructure timeout")
-            
-
 
         print("\033[36mWaiting for pods to reach Ready state...\033[0m", flush=True)
         subprocess.run(
@@ -191,6 +186,7 @@ def main():
             check=False,
         )
         raise
+
 
 if __name__ == "__main__":
     sys.exit(main())

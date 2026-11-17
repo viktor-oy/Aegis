@@ -15,10 +15,10 @@ import (
 
 	"github.com/aegis/aegis/services/sink/internal/types"
 
+	"github.com/aegis/aegis/services/pkg/logger"
 	"github.com/aegis/aegis/services/sink/internal/delivery"
 	aegiskafka "github.com/aegis/aegis/services/sink/internal/kafka"
 	"github.com/aegis/aegis/services/sink/internal/sinks"
-	"github.com/aegis/aegis/services/pkg/logger"
 	"github.com/segmentio/kafka-go"
 )
 
@@ -64,7 +64,7 @@ func getEnv(key, fallback string) string {
 func main() {
 	cfg := loadConfig()
 	logger.Setup(cfg.Debug)
-	
+
 	var activeSinks []delivery.Sink
 
 	if cfg.FileSinkEnabled {
@@ -117,7 +117,7 @@ func main() {
 		Topic:       delivery.TopicGenerated,
 		GroupID:     cfg.KafkaGroupID,
 		StartOffset: kafka.FirstOffset,
-		Dialer:      &kafka.Dialer{
+		Dialer: &kafka.Dialer{
 			Timeout:   dialer.Timeout,
 			KeepAlive: dialer.KeepAlive,
 		},
@@ -181,7 +181,7 @@ func consumeKafka(ctx context.Context, reader *kafka.Reader, worker *delivery.Wo
 			slog.Info("Processed generated postmortem", "component", "SINK_DELIVERY", "event", "DELIVERY_SUCCESS", "incident_id", pm.IncidentID, "results", results)
 			break
 		}
-		
+
 		if err := reader.CommitMessages(ctx, m); err != nil {
 			slog.Error("Failed to commit kafka offset", "component", "KAFKA", "event", "COMMIT_ERR", "error", err)
 		}

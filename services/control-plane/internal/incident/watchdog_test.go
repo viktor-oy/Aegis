@@ -26,20 +26,20 @@ func (m mockRingProvider) Owner(workerID string) (hashring.Member, bool) {
 func TestWatchdog_Sharding(t *testing.T) {
 	store := testutil.NewMockStore()
 	pub := &testutil.MockPublisher{}
-	
+
 	// Create watchdog belonging to cp-a
 	watchdog := NewWatchdog(store, pub, "cp-test", "cp-a").WithStuckThreshold(15 * time.Minute)
-	
+
 	ring := mockRingProvider{
 		ownerMap: map[string]string{
-			"worker-stuck-a": "cp-a", // belongs to cp-a
-			"worker-stuck-b": "cp-b", // belongs to cp-b
+			"worker-stuck-a":   "cp-a", // belongs to cp-a
+			"worker-stuck-b":   "cp-b", // belongs to cp-b
 			"worker-corrupt-a": "cp-a",
 			"worker-corrupt-b": "cp-b",
 		},
 	}
 	watchdog.UpdateRing(ring)
-	
+
 	ctx := context.Background()
 	now := time.Now().UTC()
 	stuckTime := now.Add(-20 * time.Minute)
@@ -59,7 +59,7 @@ func TestWatchdog_Sharding(t *testing.T) {
 		CurrentState: string(state.WorkerSuspected),
 		UpdatedAt:    stuckTime,
 	}, "", 0, 0)
-	
+
 	// Add 2 corrupt markers
 	_ = store.SetDLQMarker(ctx, "worker-corrupt-a", "ECCBurst", "illegal")
 	_ = store.SetDLQMarker(ctx, "worker-corrupt-b", "ECCBurst", "illegal")
@@ -76,7 +76,7 @@ func TestWatchdog_Sharding(t *testing.T) {
 	if corrupt != 1 {
 		t.Fatalf("expected 1 corrupt marker processed, got %d", corrupt)
 	}
-	
+
 	events := pub.Events()
 	if len(events) != 2 {
 		t.Fatalf("expected exactly 2 events published by owner, got %d", len(events))

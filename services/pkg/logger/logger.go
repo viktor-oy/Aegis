@@ -13,7 +13,7 @@ import (
 // DevHandler is a custom slog.Handler that formats logs into the visual bracket style:
 // [LEVEL] [COMPONENT] [EVENT] | msg="..."
 type DevHandler struct {
-	opts slog.HandlerOptions
+	opts       slog.HandlerOptions
 	out        io.Writer
 	mu         *sync.Mutex
 	instanceID string
@@ -62,7 +62,7 @@ func (h *DevHandler) Handle(ctx context.Context, r slog.Record) error {
 	if h.instanceID != "" {
 		prefix += fmt.Sprintf(" [%s]", h.instanceID)
 	}
-	
+
 	if component != "" {
 		prefix += fmt.Sprintf(" [%-15s]", strings.ToUpper(component))
 	}
@@ -100,7 +100,7 @@ func Setup(debug bool) *slog.Logger {
 	}
 
 	opts := &slog.HandlerOptions{Level: level}
-	
+
 	format := os.Getenv("LOG_FORMAT")
 	if format == "" {
 		format = "text"
