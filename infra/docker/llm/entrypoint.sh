@@ -14,9 +14,9 @@ echo "[aegis-llm] Starting Ollama server (model: ${MODEL})"
 ollama serve &
 SERVER_PID=$!
 
-# Wait until the API is reachable
+# Wait until the API is reachable (the image has no curl)
 echo "[aegis-llm] Waiting for Ollama to be ready..."
-until curl -sf http://localhost:11434/api/tags > /dev/null 2>&1; do
+until ollama list > /dev/null 2>&1; do
     sleep 1
 done
 

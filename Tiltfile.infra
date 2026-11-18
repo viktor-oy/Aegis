@@ -29,13 +29,12 @@ infra_ports = {
 # On Apple Silicon, Ollama automatically uses Metal GPU acceleration.
 #
 # Uses custom_build with a fixed tag to avoid Tilt's per-session hash churn.
-# The build script checks if the image already exists in the local registry before building,
-# preventing unnecessary ~350MB model re-downloads when nothing in the Dockerfile has changed.
+# the tag has a checksum of the Dockerfile and entrypoint, so a stale image is never reused
 ollama_model = os.getenv('OLLAMA_MODEL', 'qwen2.5:0.5b')
 custom_build(
     'aegis-llm',
     """set -e;
-TAG="localhost:5001/aegis-llm:stable-%s";
+TAG="localhost:5001/aegis-llm:stable-%s-$(cat infra/docker/llm/Dockerfile infra/docker/llm/entrypoint.sh | cksum | cut -d' ' -f1)";
 if docker manifest inspect "$TAG" > /dev/null 2>&1; then
   echo "[aegis-llm] Image already exists in registry, skipping build.";
   docker tag "$TAG" "$EXPECTED_REF";

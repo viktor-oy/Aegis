@@ -33,6 +33,11 @@ spec:
           env:
             - name: OLLAMA_MODEL
               value: {{ required "llm.model is required when llm is enabled" .Values.llm.model | quote }}
+          # ready once the model is pulled, not when the server starts
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "ollama show \"$OLLAMA_MODEL\" > /dev/null"]
+            periodSeconds: 5
           {{- if .Values.llm.resources }}
           resources:
             {{- toYaml .Values.llm.resources | nindent 12 }}

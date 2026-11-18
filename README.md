@@ -193,7 +193,7 @@ Tilt applies the Helm/Kustomize artifacts. We use live update rules so your Pyth
 
 > [!TIP]
 > **Configuring the Local LLM Model (Ollama)**
-> By default, `Tiltfile.infra` bakes `qwen2.5:0.5b` into a Docker layer for fast startup—a compact (~400 MB) sub-1B model that reliably generates structured Markdown postmortems without failing formatting validation. You can customize the model to any Ollama or Qwen model between 0.5B and 2B parameters (e.g., `qwen2.5:1.5b`, `llama3.2:1b`, `gemma2:2b`). While you can override the model at runtime using the `OLLAMA_MODEL` environment variable (e.g., `OLLAMA_MODEL=llama3.2:1b make dev-up`), manually updating the `OLLAMA_MODEL` default build argument in `Tiltfile.infra` (or `infra/docker/llm/Dockerfile`) is recommended if you work with a different model regularly. Doing so caches the model directly into a Docker image layer during build, making iterative development and pod restarts significantly faster without runtime pull overhead.
+> By default the LLM pod pulls `qwen2.5:0.5b` on its first start into `~/.aegis-ollama-cache` (mounted into the kind nodes), so later clusters reuse it. It's a compact (~400 MB) sub-1B model that reliably generates structured Markdown postmortems without failing formatting validation. You can customize the model to any Ollama or Qwen model between 0.5B and 2B parameters (e.g., `qwen2.5:1.5b`, `llama3.2:1b`, `gemma2:2b`). While you can override the model at runtime using the `OLLAMA_MODEL` environment variable (e.g., `OLLAMA_MODEL=llama3.2:1b make dev-up`), manually updating the `OLLAMA_MODEL` default in `Tiltfile.infra` is recommended if you work with a different model regularly. The pod stays unready until the model is pulled.
 >
 > [!IMPORTANT]
 > **Shared Infrastructure Impact**
