@@ -65,6 +65,7 @@ Control plane routing and state transitions are deterministic: **the Control Pla
 2. The counter metric `aegis_fsm_illegal_transitions_total` is incremented.
 3. An immutable corrupt-FSM marker is written to Etcd (`dlq:corrupt:<worker_id>:<error_type>`).
 4. The event is routed immediately to the dead-letter queue topic `aegis.cp.corrupt-fsm.dlq` for SRE inspection and alerting.
+5. The Kafka event is then committed, not retried. The marker already freezes the FSM, so a retry can't succeed and would only hold up every event behind it on the partition.
 
 > [!IMPORTANT]
 > **FSM Integrity Rule**

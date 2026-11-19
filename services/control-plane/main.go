@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"os"
@@ -354,6 +355,9 @@ func fsmConsumerLoop(ctx context.Context, consumer *incident.FSMConsumer, broker
 				}
 				for {
 					if err := consumer.ConsumeEvent(ctx, m.Topic, m.Partition, m.Offset, m.Value); err != nil {
+						if errors.Is(err, incident.ErrFSMMarkedCorrupt) {
+							break // already in the DLQ; retrying would stall this topic for nothing
+						}
 						slog.Error("consume event error. Retrying in 5s...", "component", "FSM_CONSUMER", "event", "CONSUME_ERR", "topic", m.Topic, "error", err)
 						time.Sleep(5 * time.Second)
 						continue

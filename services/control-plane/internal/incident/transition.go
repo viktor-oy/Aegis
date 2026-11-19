@@ -14,6 +14,9 @@ import (
 
 var ErrCorruptFSM = errors.New("FSM is corrupt (DLQ marker exists)")
 
+// the illegal transition is already recorded (marker + DLQ alert), so a retry can't change anything
+var ErrFSMMarkedCorrupt = errors.New("FSM marked corrupt")
+
 func IsStale(ctx context.Context, store Store, workerID, errorType, incidentID string) bool {
 	existing, err := store.GetWorkerState(ctx, workerID, errorType)
 	return err == nil && existing != nil && existing.IncidentID != incidentID
@@ -99,10 +102,10 @@ func executeFSMTransition(
 		errMsg := fmt.Sprintf("illegal FSM transition from %s to %s", fromState, toState)
 		if err := MarkFSMCorrupt(ctx, store, publisher, producer, inc, toState, errMsg, nil); err != nil {
 			slog.Error("failed to mark FSM as corrupt", "component", component, "event", "MARK_CORRUPT_ERR", "worker_id", workerID, "error_type", errorType, "error", err)
-		} else {
-			slog.Info("successfully marked FSM as corrupt", "component", component, "event", "MARK_CORRUPT_SUCCESS", "worker_id", workerID, "error_type", errorType)
+			return fmt.Errorf("illegal FSM transition from %s to %s for worker %s", fromState, toState, workerID)
 		}
-		return fmt.Errorf("illegal FSM transition from %s to %s for worker %s", fromState, toState, workerID)
+		slog.Info("successfully marked FSM as corrupt", "component", component, "event", "MARK_CORRUPT_SUCCESS", "worker_id", workerID, "error_type", errorType)
+		return fmt.Errorf("illegal FSM transition from %s to %s for worker %s: %w", fromState, toState, workerID, ErrFSMMarkedCorrupt)
 	}
 
 	err = store.SetWorkerState(ctx, membership.WorkerState{

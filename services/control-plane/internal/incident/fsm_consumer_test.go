@@ -3,6 +3,7 @@ package incident
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/aegis/aegis/services/control-plane/internal/testutil"
 	"testing"
 	"time"
@@ -135,8 +136,8 @@ func TestFSMConsumer_IllegalTransitionToDLQ(t *testing.T) {
 	data, _ := json.Marshal(payload)
 
 	err := consumer.ConsumeEvent(ctx, TopicDeliveryStatus, 0, 0, data)
-	if err == nil {
-		t.Fatalf("expected illegal transition error when jumping SUSPECTED -> DELIVERED")
+	if !errors.Is(err, ErrFSMMarkedCorrupt) {
+		t.Fatalf("expected illegal transition error when jumping SUSPECTED -> DELIVERED, got %v", err)
 	}
 
 	st, _ := store.GetWorkerState(ctx, "worker-4", string(state.FailureECCBurst))
