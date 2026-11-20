@@ -75,7 +75,7 @@ Control plane routing and state transitions are deterministic: **the Control Pla
 In a highly distributed, asynchronous environment like Aegis, Kafka events can arrive out of order. A classic race condition exists between the `Composer` (which generates postmortems) and the `Sink` (which delivers them):
 If the Composer successfully publishes `aegis.postmortem.generated`, the Sink instantly triggers and may publish `aegis.postmortem.delivery.status` (DELIVERED) back to the Control Plane *before* the Control Plane has actually consumed the `POSTMORTEM_GENERATED` event.
 
-To prevent the FSM from throwing an illegal transition error (`POSTMORTEM_REQUESTED` -> `DELIVERED`), the Control Plane intercepts premature `DELIVERED` events. Instead of flagging the FSM as corrupt, it **defers** the event by temporarily buffering the raw Kafka payload into a Etcd key (`aegis:defer:<worker_id>:<error_type>:<event_type>`).
+To prevent the FSM from throwing an illegal transition error (`POSTMORTEM_REQUESTED` -> `DELIVERED`), the Control Plane intercepts premature `DELIVERED` events. Instead of flagging the FSM as corrupt, it **defers** the event by temporarily buffering the raw Kafka payload into an Etcd key (`aegis:cp:state:defer:<worker_id>:<error_type>:<event_type>`).
 
 Once the delayed `POSTMORTEM_GENERATED` event finally arrives, the Control Plane fast-forwards the FSM to `POSTMORTEM_GENERATED`, dynamically pulls the deferred `DELIVERED` event from Etcd, and recursively applies it—cleanly completing the incident lifecycle without losing data or stalling the partition.
 
@@ -83,7 +83,7 @@ If the prerequisite event never arrives, the background Watchdog automatically s
 
 ## Cloud Deployment Notes
 
-Built for K8s. We use Helm and Kustomize to spin up the standalone Aegis services alongside Kafka, Etcd, PostgreSQL, MinIO, a mock Slack webhook, and an OpenAI-compatible LLM endpoint (like vLLM). We lean on Kubernetes for the boring stuff (DNS, scheduling, secrets, autoscaling) so Aegis code can focus entirely on shard routing, failure detection, state transitions, and correlation propagation.
+Built for K8s. We use Helm and Kustomize to spin up the standalone Aegis services alongside Kafka, Etcd, and an OpenAI-compatible LLM endpoint (like vLLM). We lean on Kubernetes for the boring stuff (DNS, scheduling, secrets, autoscaling) so Aegis code can focus entirely on shard routing, failure detection, state transitions, and correlation propagation.
 
 ## Local Validation
 
@@ -202,7 +202,7 @@ Tilt applies the Helm/Kustomize artifacts. We use live update rules so your Pyth
 
 ## Services
 
-- `aegis-control-plane`: The Go brains. Handles ownership, ingestion, failure detection, incident locks, diagnostics, and Kafka publication. Configured via `AEGIS_CP_ADDRESS`, `AEGIS_GRPC_ADDRESS`, `AEGIS_REDIS_ADDR`, `AEGIS_KAFKA_BROKERS`, `AEGIS_MEMBERSHIP_INTERVAL`, `AEGIS_FSM_GROUP_ID`, and `AEGIS_GRPC_MAX_MSG_SIZE` (in bytes, for accepting large diagnostic payloads). It fully supports multicore telemetry consumption.
+- `aegis-control-plane`: The Go brains. Handles ownership, ingestion, failure detection, incident locks, diagnostics, and Kafka publication. Configured via `AEGIS_CP_ADDRESS`, `AEGIS_GRPC_ADDRESS`, `AEGIS_ETCD_ENDPOINTS`, `AEGIS_KAFKA_BROKERS`, `AEGIS_MEMBERSHIP_INTERVAL`, `AEGIS_FSM_GROUP_ID`, and `AEGIS_GRPC_MAX_MSG_SIZE` (in bytes, for accepting large diagnostic payloads). It fully supports multicore telemetry consumption.
 - `aegis-agent`: The C++ GPU worker agent (one per GPU node). Real GPUs via NVML, simulated ones via NVIDIA's nvml-mock, idle-time silent-data-corruption tests via DCGM, sanitized GPU state dumps and stack traces. See [GPU Agent (C++)](#gpu-agent-c) below.
 - `aegis-composer`: The Postmortem Composer (Python, FastAPI, Kafka). It grabs diagnostics, formats them via an OpenAI-compatible endpoint, validates the Markdown, appends the exact sanitized GPU artifacts as an appendix, and throws the generated postmortem back into Kafka. Also exposes a synchronous API endpoint for quick testing.
 
@@ -231,7 +231,6 @@ Alternatively, you can volume mount your custom markdown files directly into the
 
 - `aegis-sink`: The Go Kafka consumer that handles the final delivery of postmortems to File systems and Email.
   - **Email Sink Config**: `AEGIS_EMAIL_SINK_ENABLED`, `AEGIS_SMTP_HOST`, `AEGIS_SMTP_PORT`, `AEGIS_SMTP_USER`, `AEGIS_SMTP_PASS`, `AEGIS_SMTP_TO`, `AEGIS_SMTP_FROM`.
-- `mock-slack`: A dummy webhook receiver we use for local testing (not for production).
 
 ## GPU Agent (C++)
 
@@ -452,7 +451,7 @@ To run tests individually while leveraging all our custom formatting and state c
 - **Run specific Python integration test**: `PYTHONPATH=. python3 -m pytest -s --color=yes --log-cli-level=INFO tests/integration/composer/test_composer_integration.py`
   > **Note for Composer Tests:** The Composer integration test (`test_composer_integration.py`) generates a real postmortem using the local LLM and writes the resulting markdown file to `docs/services/composer/local/artifacts/` for manual inspection.
 - **Restart Tilt**: If an anomaly persists (e.g. out of memory because you reduced limits), you can always restart tilt with `make tilt-infra-up`.
-- **Pre-provision Kafka Topics**: You MUST run `scripts/ensure_test_infra.py` (which internally runs `make init-kafka`) before directly running any integration tests locally via your IDE or raw Go/Python commands. Running the tests via the Makefile (e.g., `make test-intg`) already covers this automatically. Tests assume standard topics already exist; they only dynamically provision randomized/namespaced test topics.
+- **Pre-provision Kafka Topics**: You MUST run `tests/integration/testutils/ensure_test_infra.py` (which internally runs `make init-kafka`) before directly running any integration tests locally via your IDE or raw Go/Python commands. Running the tests via the Makefile (e.g., `make test-intg`) already covers this automatically. Tests assume standard topics already exist; they only dynamically provision randomized/namespaced test topics.
 
 ## Wiping State
 
@@ -462,17 +461,14 @@ To run tests individually while leveraging all our custom formatting and state c
 **Useful Flags:**
 - `VERBOSE=1` (e.g., `make test-intg VERBOSE=1`): Instructs the underlying test runners (`pytest`, `gotestsum`) to stream all debug output and inner service logs dynamically as they run, and also pipes the background Control Plane subprocess logs to your terminal for Go integration tests. By default (`VERBOSE=0`), integration tests run in a quiet mode and only print the results of the tests themselves to keep your terminal clean.
 - `AEGIS_KUBE_CONTEXT` (No default): Used universally by commands like `make init-kafka` and `make wipe-infra-state` to determine the active cluster target. This must be provided explicitly because these commands can be highly destructive to state.
-## KEDA Scaling
-
-KEDA ScaledObjects look at CP queue depth and active agents for the Control Plane, Kafka lag for Composer and Sink Workers, and latency/concurrency signals for the optional local AI server. CPU and memory HPAs are kept around as fallback scalers.
-
-## Helm, Kustomize, and Deployment Environments
 
 ## Watchdog Sharding
 Rather than introducing a distributed locking mechanism (like a Etcd lock per FSM or a leader-election algorithm) for Watchdog duties, we reused the exact same Consistent Hash Ring used by the data plane routing. This ensures:
 1. **Symmetry:** The same node that handles a worker's telemetry also handles its FSM cleanup.
 2. **Simplicity:** No new infrastructure, dependencies, or complex race-condition mitigation are required.
 3. **Resilience:** The Watchdog naturally self-heals and rebalances workloads alongside normal control-plane scaling and failover.
+
+## Helm, Kustomize, and Deployment Environments
 
 Helm owns the reusable cloud chart under `infra/helm/aegis`. We employ a hybrid architecture where Kustomize orchestrates the rendering of the Helm chart for specific environments, located under `infra/kustomize/overlays/`.
 
@@ -500,8 +496,6 @@ We use a wrapper command that first provisions the local Kind cluster via Terraf
 ```sh
 make dev-up
 ```
-
-*Note: If you wish to manage the cluster without Terraform, you can use the manual fallbacks `make kind-up-manual` and `make tilt-up-manual`.*
 
 **Manual Local Deployment**:
 ```sh
@@ -540,7 +534,7 @@ helm install aegis-production aegis/aegis --namespace aegis-system --create-name
 ```
 
 
-Helm owns the reusable cloud chart under `infra/helm/aegis`. Kustomize overlays under `infra/kustomize/overlays/local` and `infra/kustomize/overlays/cloud` inject small environmental differences. Terraform under `infra/terraform/local` is strictly optional and just provisions the foundation; Aegis expects to deploy into an existing cluster without relying on Terraform.
+Helm owns the reusable cloud chart under `infra/helm/aegis`. Kustomize overlays under `infra/kustomize/overlays/` inject small environmental differences. Terraform under `infra/terraform/local` is strictly optional and just provisions the foundation; Aegis expects to deploy into an existing cluster without relying on Terraform.
 
 ## SRE Operations & Incident Management (How-To & Engineering Judgement)
 
@@ -552,7 +546,7 @@ Helm owns the reusable cloud chart under `infra/helm/aegis`. Kustomize overlays 
 
 To make operations foolproof, the Makefile handles both building the SRE CLI and passing arguments dynamically. 
 
-By default, the CLI dynamically discovers and loads connection ports from `scripts/ports.json` by matching the provided `--usecase` flag (`local`, `intg-test`, or `scenario`). If you need to point the CLI to an external environment or bypass the JSON configuration, you can explicitly override them by setting the `AEGIS_REDIS_ADDR` and `AEGIS_KAFKA_BROKERS` environment variables.
+By default, the CLI dynamically discovers and loads connection ports from `scripts/ports.json` by matching the provided `--usecase` flag (`local`, `intg-test`, or `scenario`). If you need to point the CLI to an external environment or bypass the JSON configuration, you can explicitly override them by setting the `AEGIS_ETCD_ENDPOINTS` and `AEGIS_KAFKA_BROKERS` environment variables.
 
 **1. Production / SRE Operations (`make cli`)**
 This compiles the binary into `bin/aegis` (if it doesn't already exist) and runs it instantly:
@@ -716,13 +710,11 @@ When diagnosing tricky split-brain, sharding, or watchdog race conditions locall
 **Languages and protocols:** Go, C++20 (agent: CMake, vcpkg, GoogleTest, libFuzzer), Python 3.13, protobuf, gRPC, JSON event envelopes, Markdown.
 **GPU tooling:** NVML, DCGM (diagnostics for SDC), nvml-mock / nvml-mock-ctl for simulated GPUs.
 **Distributed systems:** consistent hashing with virtual nodes, Etcd TTL membership leases, Etcd incident locks, bounded queues, min-heap heartbeat expiry, deterministic incident IDs, idempotent Kafka consumers, retry and DLQ topics.
-**Infrastructure:** Kubernetes, Helm, Kustomize, Kind, Minikube/k3d-compatible overlays, Tilt, KEDA, Terraform, mise.
-**Data and messaging:** Kafka, Etcd, MinIO for local validation.
+**Infrastructure:** Kubernetes, Helm, Kustomize, Kind, Minikube/k3d-compatible overlays, Tilt, Terraform, mise.
+**Data and messaging:** Kafka, Etcd.
 **Observability:** trace correlation IDs.
 **AI integration:** OpenAI-compatible inference endpoint (vLLM or KServe).
-**Security and hardening:** Kubernetes Secrets, optional gRPC mTLS wiring, Kafka authentication and ACL notes, Etcd authentication, NetworkPolicy, least-privilege ServiceAccounts, rate limiting, secret rotation notes, and Pod-level Security Contexts (`podSecurityContext`) globally enforced across all Helm workloads.
-
-*(Version pins are tightly tracked in `VERSION_LEDGER.md`)*
+**Security and hardening:** Kubernetes Secrets, and non-root container security contexts with all capabilities dropped on every Aegis workload.
 
 ## API Reference
 

@@ -175,6 +175,14 @@ CLASSIFY
 - [ ] **Unified Infrastructure Polling (`ensure_infra.py`)**: Consolidate `ensure_test_infra.py` and `runner.py` polling logic into a single shared script. The script should use a hybrid approach: querying the Tilt API (`http://localhost:<tilt-port>/api/view`) to ensure Kubernetes workloads are fully built and `Ready`, AND using `check_port()` to guarantee that local `kubectl port-forward` sockets are actually open and accepting connections (since Tilt API only confirms the port-forward bash script is running, not that the port successfully bound).
 
 ????? - [ ] Wire production gRPC mTLS once certificate issuance is decided.
+- [ ] Security hardening the README used to claim, none of it built yet:
+  - Kafka authentication and ACLs
+  - Etcd authentication (the chart has `auth.rbac.create: false`)
+  - NetworkPolicies
+  - least-privilege ServiceAccounts
+  - rate limiting (CP ingest only sheds load with `ResourceExhausted`)
+  - secret rotation notes
+  - pod-level `podSecurityContext` on the Aegis workloads (only container-level is set)
 
 - tmp folder usage scoped
 - ensure intg log prints are properly ordered
