@@ -29,16 +29,16 @@ var (
 
 func TestMain(m *testing.M) {
 	testTopicPrefix := fmt.Sprintf("test-run-%d-", time.Now().UnixNano())
-	testTopicPostmortemGenerated := testTopicPrefix + "postmortem.generated"
-	testTopicDeliveryStatus := testTopicPrefix + "postmortem.delivery.status"
-	testTopicDeliveryDLQ := testTopicPrefix + "postmortem.delivery.dlq"
+	testTopicReportGenerated := testTopicPrefix + "report.generated"
+	testTopicDeliveryStatus := testTopicPrefix + "report.delivery.status"
+	testTopicDeliveryDLQ := testTopicPrefix + "report.delivery.dlq"
 
-	incident.TopicPostmortemGenerated = testTopicPostmortemGenerated
+	incident.TopicReportGenerated = testTopicReportGenerated
 	incident.TopicDeliveryStatus = testTopicDeliveryStatus
 	incident.TopicDeliveryDLQ = testTopicDeliveryDLQ
 
 	extraEnv := map[string]string{
-		"AEGIS_TOPIC_POSTMORTEM_GENERATED":    testTopicPostmortemGenerated,
+		"AEGIS_TOPIC_REPORT_GENERATED":        testTopicReportGenerated,
 		"AEGIS_TOPIC_DELIVERY_STATUS":         testTopicDeliveryStatus,
 		"AEGIS_TOPIC_DELIVERY_DLQ":            testTopicDeliveryDLQ,
 		"AEGIS_FSM_WATCHDOG_INTERVAL_SECONDS": "1",
@@ -58,7 +58,7 @@ func TestMain(m *testing.M) {
 	// Ensure only our dynamically namespaced Kafka topics are created before tests run.
 	// Standard topics are assumed to be created by `ensure_test_infra.py` or `make init-kafka`.
 	topics := []string{
-		incident.TopicPostmortemGenerated, incident.TopicDeliveryStatus, incident.TopicDeliveryDLQ,
+		incident.TopicReportGenerated, incident.TopicDeliveryStatus, incident.TopicDeliveryDLQ,
 	}
 	testutils.EnsureKafkaTopics(nil, topics, 3)
 	time.Sleep(2 * time.Second) // wait for topics to propagate
@@ -191,12 +191,12 @@ func TestIntegration_Incident_FSMTransitions(t *testing.T) {
 	}
 	_ = stream.CloseSend()
 
-	// 2. Wait for POSTMORTEM_REQUESTED state in etcd
+	// 2. Wait for REPORT_REQUESTED state in etcd
 	var workerState *membership.WorkerState
 	found := false
 	for i := 0; i < 50; i++ {
 		workerState, _ = getWorkerState(ctx, eClient, workerID, string(state.FailureSynthetic))
-		if workerState != nil && workerState.CurrentState == string(state.WorkerPostmortemRequested) {
+		if workerState != nil && workerState.CurrentState == string(state.WorkerReportRequested) {
 			found = true
 			incidentID = workerState.IncidentID // Capture deterministic ID
 			break
@@ -204,7 +204,7 @@ func TestIntegration_Incident_FSMTransitions(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	if !found {
-		t.Fatalf("expected state POSTMORTEM_REQUESTED in etcd, got %v", workerState)
+		t.Fatalf("expected state REPORT_REQUESTED in etcd, got %v", workerState)
 	}
 
 	// Helper to push mock event and wait for etcd transition
@@ -247,8 +247,8 @@ func TestIntegration_Incident_FSMTransitions(t *testing.T) {
 		}
 	}
 
-	// 3. FSM step: Composer generates postmortem -> CP immediately transitions to DELIVERY_IN_PROGRESS
-	assertTransition(incident.TopicPostmortemGenerated, incident.TopicPostmortemGenerated, state.WorkerDeliveryInProgress)
+	// 3. FSM step: Composer generates incident report -> CP immediately transitions to DELIVERY_IN_PROGRESS
+	assertTransition(incident.TopicReportGenerated, incident.TopicReportGenerated, state.WorkerDeliveryInProgress)
 
 	assertTransition(incident.TopicDeliveryStatus, "aegis.sink.delivered", state.WorkerDelivered)
 
@@ -345,7 +345,7 @@ func TestIntegration_Incident_CorruptFSM_WatchdogAlert_And_Sharding(t *testing.T
 	testutils.LogInfo(t, "📖 Publishing poison pill to trigger FSM corruption...")
 
 	poisonPill := state.EventEnvelope{
-		EventType:  incident.TopicPostmortemGenerated,
+		EventType:  incident.TopicReportGenerated,
 		WorkerID:   workerID,
 		IncidentID: incidentID,
 		Payload: map[string]any{
@@ -353,7 +353,7 @@ func TestIntegration_Incident_CorruptFSM_WatchdogAlert_And_Sharding(t *testing.T
 			"failure_type": errType,
 		},
 	}
-	publishRawMessage(t, incident.TopicPostmortemGenerated, poisonPill)
+	publishRawMessage(t, incident.TopicReportGenerated, poisonPill)
 
 	testutils.LogInfo(t, "📖 Verifying DLQ marker was created in etcd and DLQ event was published...")
 
@@ -496,16 +496,16 @@ func TestIntegration_Incident_CorruptFSM_RejectsValidTransitions(t *testing.T) {
 		WorkerID:      workerID,
 		ErrorType:     errType,
 		IncidentID:    incidentID,
-		CurrentState:  string(state.WorkerPostmortemRequested),
+		CurrentState:  string(state.WorkerReportRequested),
 		CorrelationID: "corr-" + fmt.Sprint(time.Now().UnixNano()),
 	}
 	wsData, _ := json.Marshal(ws)
 	stateKey := fmt.Sprintf("aegis:cp:state:worker:%s:%s", workerID, errType)
 	eClient.Put(ctx, stateKey, string(wsData))
 
-	// 2. Publish a perfectly valid event to advance the FSM (PostmortemRequested -> PostmortemGenerated)
+	// 2. Publish a perfectly valid event to advance the FSM (ReportRequested -> ReportGenerated)
 	env := state.EventEnvelope{
-		EventType:     incident.TopicPostmortemGenerated,
+		EventType:     incident.TopicReportGenerated,
 		IncidentID:    incidentID,
 		WorkerID:      workerID,
 		CorrelationID: "corr-" + fmt.Sprint(time.Now().UnixNano()),
@@ -513,7 +513,7 @@ func TestIntegration_Incident_CorruptFSM_RejectsValidTransitions(t *testing.T) {
 			"failure_type": errType,
 		},
 	}
-	publishRawMessage(t, incident.TopicPostmortemGenerated, env)
+	publishRawMessage(t, incident.TopicReportGenerated, env)
 
 	// 3. Wait a moment for Kafka consumption
 	time.Sleep(2 * time.Second)
@@ -523,8 +523,8 @@ func TestIntegration_Incident_CorruptFSM_RejectsValidTransitions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to read frozen state: %v", err)
 	}
-	if frozenState.CurrentState != string(state.WorkerPostmortemRequested) {
-		t.Fatalf("Expected FSM to be frozen at %s, but got %s", state.WorkerPostmortemRequested, frozenState.CurrentState)
+	if frozenState.CurrentState != string(state.WorkerReportRequested) {
+		t.Fatalf("Expected FSM to be frozen at %s, but got %s", state.WorkerReportRequested, frozenState.CurrentState)
 	}
 
 	testutils.LogInfo(t, "✅ Integration test passed: Corrupt FSM successfully rejected valid Kafka transition")
@@ -545,12 +545,12 @@ func TestIntegration_Incident_FSMOutOfOrderDeferral(t *testing.T) {
 	incidentID := "inc_outoforder_" + fmt.Sprint(time.Now().UnixNano())
 	errType := string(state.FailureSynthetic)
 
-	// 1. Seed state as POSTMORTEM_REQUESTED
+	// 1. Seed state as REPORT_REQUESTED
 	ws := membership.WorkerState{
 		WorkerID:      workerID,
 		ErrorType:     errType,
 		IncidentID:    incidentID,
-		CurrentState:  string(state.WorkerPostmortemRequested),
+		CurrentState:  string(state.WorkerReportRequested),
 		CorrelationID: "corr-" + fmt.Sprint(time.Now().UnixNano()),
 		UpdatedAt:     time.Now().UTC(),
 	}
@@ -587,10 +587,10 @@ func TestIntegration_Incident_FSMOutOfOrderDeferral(t *testing.T) {
 		t.Fatalf("Expected early DELIVERED event to be deferred in store, but got error: %v", lastErr)
 	}
 
-	// Verify state is still POSTMORTEM_REQUESTED (event was deferred, not processed or corrupted)
+	// Verify state is still REPORT_REQUESTED (event was deferred, not processed or corrupted)
 	currState, err := getWorkerState(ctx, eClient, workerID, errType)
-	if err != nil || currState.CurrentState != string(state.WorkerPostmortemRequested) {
-		t.Fatalf("Expected state to remain POSTMORTEM_REQUESTED after early DELIVERED, got: %s", currState.CurrentState)
+	if err != nil || currState.CurrentState != string(state.WorkerReportRequested) {
+		t.Fatalf("Expected state to remain REPORT_REQUESTED after early DELIVERED, got: %s", currState.CurrentState)
 	}
 
 	// Verify DLQ marker does not exist
@@ -599,11 +599,11 @@ func TestIntegration_Incident_FSMOutOfOrderDeferral(t *testing.T) {
 		t.Fatalf("Expected no DLQ marker, but FSM was corrupted by early DELIVERED event")
 	}
 
-	testutils.LogInfo(t, "📖 Publishing slow POSTMORTEM_GENERATED event...")
+	testutils.LogInfo(t, "📖 Publishing slow REPORT_GENERATED event...")
 	// 3. Publish GENERATED event
 	env := state.EventEnvelope{
 		EventID:       fmt.Sprintf("evt-%d", time.Now().UnixNano()),
-		EventType:     incident.TopicPostmortemGenerated,
+		EventType:     incident.TopicReportGenerated,
 		IncidentID:    incidentID,
 		WorkerID:      workerID,
 		Timestamp:     time.Now().UTC(),
@@ -612,7 +612,7 @@ func TestIntegration_Incident_FSMOutOfOrderDeferral(t *testing.T) {
 			"failure_type": errType,
 		},
 	}
-	publishRawMessage(t, incident.TopicPostmortemGenerated, env)
+	publishRawMessage(t, incident.TopicReportGenerated, env)
 
 	// 4. Wait and verify it fast-forwarded all the way to DELIVERED
 	deadline := time.Now().Add(5 * time.Second)
@@ -654,12 +654,12 @@ func TestIntegration_Incident_FSMDeferredEventTimeout(t *testing.T) {
 
 	time.Sleep(1 * time.Second)
 
-	// 1. Seed state as POSTMORTEM_REQUESTED
+	// 1. Seed state as REPORT_REQUESTED
 	ws := membership.WorkerState{
 		WorkerID:      workerID,
 		ErrorType:     errType,
 		IncidentID:    incidentID,
-		CurrentState:  string(state.WorkerPostmortemRequested),
+		CurrentState:  string(state.WorkerReportRequested),
 		CorrelationID: "corr-" + fmt.Sprint(time.Now().UnixNano()),
 		UpdatedAt:     time.Now().UTC(),
 	}
@@ -727,7 +727,7 @@ func TestIntegration_Incident_FSMConsumerChecksStaleEvents_And_SkipsIfAlreadyHea
 		WorkerID:      workerID,
 		ErrorType:     errType,
 		IncidentID:    newIncidentID,
-		CurrentState:  string(state.WorkerPostmortemRequested),
+		CurrentState:  string(state.WorkerReportRequested),
 		CorrelationID: "corr-" + fmt.Sprint(time.Now().UnixNano()),
 		UpdatedAt:     time.Now().UTC(),
 	}
@@ -736,16 +736,16 @@ func TestIntegration_Incident_FSMConsumerChecksStaleEvents_And_SkipsIfAlreadyHea
 	eClient.Put(ctx, stateKey, string(wsData))
 	time.Sleep(2 * time.Second)
 
-	// 2. Publish a stale event (PostmortemGenerated) for OLD incident
+	// 2. Publish a stale event (ReportGenerated) for OLD incident
 	pClient := &segmentiokafka.Writer{
 		Addr:     segmentiokafka.TCP(testutils.DefaultKafkaBrokers...),
-		Topic:    incident.TopicPostmortemGenerated,
+		Topic:    incident.TopicReportGenerated,
 		Balancer: &segmentiokafka.LeastBytes{},
 	}
 	defer pClient.Close()
 
 	env := state.EventEnvelope{
-		EventType:     incident.TopicPostmortemGenerated,
+		EventType:     incident.TopicReportGenerated,
 		IncidentID:    oldIncidentID,
 		WorkerID:      workerID,
 		CorrelationID: "corr-" + fmt.Sprint(time.Now().UnixNano()),
@@ -771,8 +771,8 @@ func TestIntegration_Incident_FSMConsumerChecksStaleEvents_And_SkipsIfAlreadyHea
 	if err != nil {
 		t.Fatalf("Failed to get state: %v", err)
 	}
-	if currState.CurrentState != string(state.WorkerPostmortemRequested) {
-		t.Fatalf("Expected state to remain POSTMORTEM_REQUESTED, but got: %s", currState.CurrentState)
+	if currState.CurrentState != string(state.WorkerReportRequested) {
+		t.Fatalf("Expected state to remain REPORT_REQUESTED, but got: %s", currState.CurrentState)
 	}
 	if currState.IncidentID != newIncidentID {
 		t.Fatalf("Expected incident ID to remain %s, but got: %s", newIncidentID, currState.IncidentID)
@@ -793,7 +793,7 @@ func TestIntegration_Incident_FSMConsumerChecksStaleEvents_And_SkipsIfAlreadyHea
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		currState, err = getWorkerState(ctx, eClient, workerID, errType)
-		// Wait until the consumer completes both transitions (POSTMORTEM_GENERATED -> DELIVERY_IN_PROGRESS)
+		// Wait until the consumer completes both transitions (REPORT_GENERATED -> DELIVERY_IN_PROGRESS)
 		if err == nil && currState.CurrentState == string(state.WorkerDeliveryInProgress) {
 			break
 		}
@@ -805,8 +805,8 @@ func TestIntegration_Incident_FSMConsumerChecksStaleEvents_And_SkipsIfAlreadyHea
 	if err != nil {
 		t.Fatalf("Failed to get state: %v", err)
 	}
-	if currState.CurrentState == string(state.WorkerPostmortemRequested) {
-		t.Fatalf("Expected state to transition out of POSTMORTEM_REQUESTED upon receiving a valid event, but it did not. This means the event processing logic is broken, and the previous stale check success was a false positive.")
+	if currState.CurrentState == string(state.WorkerReportRequested) {
+		t.Fatalf("Expected state to transition out of REPORT_REQUESTED upon receiving a valid event, but it did not. This means the event processing logic is broken, and the previous stale check success was a false positive.")
 	}
 
 	// 6. Forcefully set the state to RESOLVED (simulating aegis-cli --force)
@@ -815,7 +815,7 @@ func TestIntegration_Incident_FSMConsumerChecksStaleEvents_And_SkipsIfAlreadyHea
 	eClient.Put(ctx, stateKey, string(wsDataResolved))
 	time.Sleep(1 * time.Second)
 
-	// 7. Publish a late PostmortemGenerated event with the VALID current incident ID
+	// 7. Publish a late ReportGenerated event with the VALID current incident ID
 	env.CorrelationID = "corr-" + fmt.Sprint(time.Now().UnixNano())
 	envDataLate, _ := json.Marshal(env)
 	err = pClient.WriteMessages(ctx, segmentiokafka.Message{

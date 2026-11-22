@@ -25,9 +25,9 @@ class KafkaComposerConfig:
     def from_env(cls) -> KafkaComposerConfig:
         return cls(
             bootstrap_servers=os.getenv("AEGIS_KAFKA_BOOTSTRAP_SERVERS", "kafka:9092"),
-            group_id=os.getenv("AEGIS_COMPOSER_GROUP_ID", "aegis-postmortem-composer"),
+            group_id=os.getenv("AEGIS_COMPOSER_GROUP_ID", "aegis-report-composer"),
             input_topic=os.getenv("AEGIS_COMPOSER_INPUT_TOPIC", "aegis.diagnostics.collected"),
-            output_topic=os.getenv("AEGIS_COMPOSER_OUTPUT_TOPIC", "aegis.postmortem.generated"),
+            output_topic=os.getenv("AEGIS_COMPOSER_OUTPUT_TOPIC", "aegis.report.generated"),
             auto_offset_reset=os.getenv("AEGIS_COMPOSER_OFFSET_RESET", "earliest"),
         )
 
@@ -83,7 +83,7 @@ class KafkaComposerApp:
                             key=generated.incident_id.encode("utf-8"),
                         )
                         logger.info(
-                            f"Successfully generated and published postmortem for {incident_id}",
+                            f"Successfully generated and published report for {incident_id}",
                             extra={
                                 "component": "KAFKA",
                                 "event": "PUBLISH_SUCCESS",

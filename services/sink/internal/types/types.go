@@ -2,7 +2,7 @@ package types
 
 import "time"
 
-type Postmortem struct {
+type IncidentReport struct {
 	IncidentID    string         `json:"incident_id"`
 	WorkerID      string         `json:"worker_id"`
 	Markdown      string         `json:"markdown"`
@@ -25,11 +25,11 @@ type Result struct {
 
 // Envelope represents the common event structure in Kafka
 type Envelope struct {
-	EventID       string     `json:"event_id"`
-	EventType     string     `json:"event_type"`
-	IncidentID    string     `json:"incident_id"`
-	WorkerID      string     `json:"worker_id"`
-	CorrelationID string     `json:"correlation_id"`
-	Timestamp     string     `json:"timestamp"`
-	Payload       Postmortem `json:"payload"`
+	EventID       string         `json:"event_id"`
+	EventType     string         `json:"event_type"`
+	IncidentID    string         `json:"incident_id"`
+	WorkerID      string         `json:"worker_id"`
+	CorrelationID string         `json:"correlation_id"`
+	Timestamp     string         `json:"timestamp"`
+	Payload       IncidentReport `json:"payload"`
 }

@@ -345,7 +345,7 @@ func TestIntegration_TelemetryProcessing_IncidentDetected(t *testing.T) {
 		"aegis.incident.detected",
 		"aegis.diagnostics.requested",
 		"aegis.diagnostics.collected",
-		"aegis.postmortem.requested",
+		"aegis.report.requested",
 	}
 
 	events := readExpectedEvents(t, testutils.DefaultKafkaBrokers, workerID, expectedTopics)
@@ -401,7 +401,7 @@ func TestIntegration_TelemetryProcessing_GPULostCarriesGPUContext(t *testing.T) 
 		"aegis.incident.detected",
 		"aegis.diagnostics.requested",
 		"aegis.diagnostics.collected",
-		"aegis.postmortem.requested",
+		"aegis.report.requested",
 	})
 	detected, requested := events[0].Payload, events[3].Payload
 	if detected["failure_type"] != string(state.FailureGPULost) || detected["node_id"] != "gpu-node-7" {
@@ -412,7 +412,7 @@ func TestIntegration_TelemetryProcessing_GPULostCarriesGPUContext(t *testing.T) 
 	}
 	artifacts, _ := requested["artifacts"].([]any)
 	if len(artifacts) != 1 || artifacts[0].(map[string]any)["kind"] != "XID_LOG" {
-		t.Fatalf("postmortem.requested artifacts: %#v", requested["artifacts"])
+		t.Fatalf("report.requested artifacts: %#v", requested["artifacts"])
 	}
 }
 

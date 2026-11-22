@@ -28,7 +28,7 @@ cluster:
           AEGIS_FSM_DEFERRAL_TOLERANCE_SECONDS: "7"
 chain:
   - action: "print"
-    message: "Scaling down aegis-composer to pause postmortem generation..."
+    message: "Scaling down aegis-composer to pause incident report generation..."
 
   - action: "print"
     message: "By scaling composer to zero, we know the FSM state will pause at DIAGNOSTICS_COLLECTED. This will deterministically make our next step of publishing a forged 'delivered' message cause an FSM corruption, because it is not an event composer will publish hence an unexpected state jump!"
@@ -72,7 +72,7 @@ chain:
     message: >-
       We will now scale Composer back up so the FSM can finish naturally instead of using aegis-cli --force here,
       because using the cli to resolve an active incident while Composer is or will(after it wakes up) be processing
-      will cause an illegal transition (RESOLVED/HEALTHY(set by aegiscli) -> POSTMORTEM_GENERATED) and
+      will cause an illegal transition (RESOLVED/HEALTHY(set by aegiscli) -> REPORT_GENERATED) and
       corrupt the FSM!
 
   - action: "kubectl_scale"

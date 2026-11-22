@@ -22,7 +22,7 @@ type FileSink struct {
 
 func (s *FileSink) Name() string { return "file" }
 
-func (s *FileSink) Deliver(_ context.Context, postmortem types.Postmortem) (string, error) {
+func (s *FileSink) Deliver(_ context.Context, report types.IncidentReport) (string, error) {
 	if s.Directory == "" {
 		return "", errors.New("file sink directory is not configured")
 	}
@@ -40,14 +40,14 @@ func (s *FileSink) Deliver(_ context.Context, postmortem types.Postmortem) (stri
 	if _, err := rand.Read(b); err != nil {
 		return "", fmt.Errorf("failed to generate random bytes: %w", err)
 	}
-	randomName := fmt.Sprintf("incident_%s_%s.md", postmortem.IncidentID, hex.EncodeToString(b))
+	randomName := fmt.Sprintf("incident_%s_%s.md", report.IncidentID, hex.EncodeToString(b))
 	filePath := filepath.Join(s.Directory, randomName)
 
-	if err := os.WriteFile(filePath, []byte(postmortem.Markdown), 0644); err != nil {
+	if err := os.WriteFile(filePath, []byte(report.Markdown), 0644); err != nil {
 		return "", fmt.Errorf("failed to write file: %w", err)
 	}
 
-	slog.Info("Saved postmortem to file", "component", "SINK_DELIVERY", "event", "FILE_DELIVERY_SUCCESS", "path", filePath)
+	slog.Info("Saved incident report to file", "component", "SINK_DELIVERY", "event", "FILE_DELIVERY_SUCCESS", "path", filePath)
 
 	return "file://" + filePath, nil
 }
@@ -71,14 +71,14 @@ func (s *EmailSink) Validate() error {
 	return nil
 }
 
-func (s *EmailSink) Deliver(_ context.Context, postmortem types.Postmortem) (string, error) {
+func (s *EmailSink) Deliver(_ context.Context, report types.IncidentReport) (string, error) {
 	if err := s.Validate(); err != nil {
 		return "", err
 	}
 
-	subject := fmt.Sprintf("Subject: [%s] Incident %s on %s\r\n", postmortem.Severity, postmortem.IncidentID, postmortem.WorkerID)
+	subject := fmt.Sprintf("Subject: [%s] Incident %s on %s\r\n", report.Severity, report.IncidentID, report.WorkerID)
 	mime := "MIME-version: 1.0;\nContent-Type: text/plain; charset=\"UTF-8\";\n\n"
-	body := subject + mime + postmortem.Markdown
+	body := subject + mime + report.Markdown
 
 	slog.Debug("Sending email", "component", "SINK_DELIVERY", "event", "EMAIL_SENDING", "to", s.To, "from", s.From, "subject", subject)
 
@@ -96,5 +96,5 @@ func (s *EmailSink) Deliver(_ context.Context, postmortem types.Postmortem) (str
 		return "", fmt.Errorf("failed to send email: %w", err)
 	}
 
-	return fmt.Sprintf("email://%s/%s", s.To, postmortem.IncidentID), nil
+	return fmt.Sprintf("email://%s/%s", s.To, report.IncidentID), nil
 }

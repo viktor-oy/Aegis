@@ -10,15 +10,15 @@ import (
 )
 
 const (
-	TopicGenerated = "aegis.postmortem.generated"
-	TopicStatus    = "aegis.postmortem.delivery.status"
-	TopicRetry     = "aegis.postmortem.delivery.retry"
-	TopicDLQ       = "aegis.postmortem.delivery.dlq"
+	TopicGenerated = "aegis.report.generated"
+	TopicStatus    = "aegis.report.delivery.status"
+	TopicRetry     = "aegis.report.delivery.retry"
+	TopicDLQ       = "aegis.report.delivery.dlq"
 )
 
 type Sink interface {
 	Name() string
-	Deliver(ctx context.Context, postmortem types.Postmortem) (string, error)
+	Deliver(ctx context.Context, report types.IncidentReport) (string, error)
 }
 
 type StatusPublisher interface {
@@ -45,28 +45,28 @@ func NewWorker(sinks []Sink, publisher StatusPublisher, maxAttempts int) *Worker
 	}
 }
 
-func (w *Worker) Deliver(ctx context.Context, postmortem types.Postmortem) ([]types.Result, error) {
-	if postmortem.IncidentID == "" || postmortem.WorkerID == "" {
-		return nil, errors.New("postmortem requires incident_id and worker_id")
+func (w *Worker) Deliver(ctx context.Context, report types.IncidentReport) ([]types.Result, error) {
+	if report.IncidentID == "" || report.WorkerID == "" {
+		return nil, errors.New("incident report requires incident_id and worker_id")
 	}
 	w.mu.Lock()
-	if w.seen[postmortem.IncidentID] {
+	if w.seen[report.IncidentID] {
 		w.mu.Unlock()
 		return []types.Result{{
-			IncidentID:    postmortem.IncidentID,
+			IncidentID:    report.IncidentID,
 			Status:        "duplicate_skipped",
-			CorrelationID: postmortem.CorrelationID,
+			CorrelationID: report.CorrelationID,
 			CompletedAt:   time.Now().UTC(),
 		}}, nil
 	}
-	w.seen[postmortem.IncidentID] = true
+	w.seen[report.IncidentID] = true
 	w.mu.Unlock()
 
 	results := make([]types.Result, 0, len(w.sinks))
 	anySuccess := false
 	var lastErr error
 	for _, sink := range w.sinks {
-		result := w.deliverOne(ctx, sink, postmortem)
+		result := w.deliverOne(ctx, sink, report)
 		results = append(results, result)
 		if result.Status == "delivered" {
 			anySuccess = true
@@ -76,9 +76,9 @@ func (w *Worker) Deliver(ctx context.Context, postmortem types.Postmortem) ([]ty
 	}
 
 	aggResult := types.Result{
-		IncidentID:    postmortem.IncidentID,
+		IncidentID:    report.IncidentID,
 		Sink:          "aggregated",
-		CorrelationID: postmortem.CorrelationID,
+		CorrelationID: report.CorrelationID,
 		CompletedAt:   time.Now().UTC(),
 		Attempts:      1,
 	}
@@ -101,16 +101,16 @@ func (w *Worker) Deliver(ctx context.Context, postmortem types.Postmortem) ([]ty
 	return results, nil
 }
 
-func (w *Worker) deliverOne(ctx context.Context, sink Sink, postmortem types.Postmortem) types.Result {
+func (w *Worker) deliverOne(ctx context.Context, sink Sink, report types.IncidentReport) types.Result {
 	result := types.Result{
-		IncidentID:    postmortem.IncidentID,
+		IncidentID:    report.IncidentID,
 		Sink:          sink.Name(),
-		CorrelationID: postmortem.CorrelationID,
+		CorrelationID: report.CorrelationID,
 		CompletedAt:   time.Now().UTC(),
 	}
 	var lastErr error
 	for attempt := 1; attempt <= w.maxAttempts; attempt++ {
-		archiveRef, err := sink.Deliver(ctx, postmortem)
+		archiveRef, err := sink.Deliver(ctx, report)
 		result.Attempts = attempt
 		if err == nil {
 			result.Status = "delivered"

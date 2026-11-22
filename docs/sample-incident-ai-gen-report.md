@@ -1,4 +1,4 @@
-# Aegis Incident Postmortem
+# Aegis Incident Report
 ## Key Details
 * Event ID: **edb6abc2-3f2d-4db1-820c-df8e103a30df**
 * Incident ID: **test-inc-1**
@@ -21,4 +21,4 @@ Based on initial analysis, it appears that the `test-worker` node may be experie
 2. **Diagnostic Reboot**: Perform a diagnostic reboot on the isolated worker node to gather more information about the failure signal.
 3. **Coordinate with GPU Agent**: Communicate with the `GPU Agent` running on the isolated worker node to understand its telemetry data and bounded diagnostic logs.
 
-Note: This postmortem is an initial, pre-fix analysis. Further investigation and resolution are required to fully address the incident.
+Note: This incident report is an initial, pre-fix analysis. Further investigation and resolution are required to fully address the incident.

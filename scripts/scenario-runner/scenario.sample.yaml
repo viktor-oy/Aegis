@@ -53,7 +53,7 @@ chain:
     timeout_ms: <int> # Optional, timeout in milliseconds to wait
 
   - action: kafka_produce_message
-    topic: "<string>" # e.g. "aegis.postmortem.delivery.status"
+    topic: "<string>" # e.g. "aegis.report.delivery.status"
     target_ref_id: "<string>" # Required. Targets from a previous stage_id where correlation_id was saved
     inject_incident_id: <boolean> # Optional, dynamically fetches the incident_id from Etcd and injects it into the payload
     wait_for_fsm_creation_timeout_ms: <int> # Optional, timeout in milliseconds to wait for the incident to be created when inject_incident_id is true

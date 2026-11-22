@@ -1,9 +1,9 @@
-"""Aegis postmortem composer."""
+"""Aegis incident report composer."""
 
 from .llm_client import InferenceConfig, OpenAICompatibleInferenceClient
 from .prompt import build_prompt
 from .service import ComposerService
-from .validator import ValidationResult, validate_postmortem
+from .validator import ValidationResult, validate_report
 
 __all__ = [
     "ComposerService",
@@ -11,5 +11,5 @@ __all__ = [
     "OpenAICompatibleInferenceClient",
     "ValidationResult",
     "build_prompt",
-    "validate_postmortem",
+    "validate_report",
 ]

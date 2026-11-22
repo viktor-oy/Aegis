@@ -16,12 +16,12 @@ func TestFileSink_Deliver(t *testing.T) {
 		Directory: tempDir,
 	}
 
-	pm := types.Postmortem{
+	report := types.IncidentReport{
 		IncidentID: "test-incident",
 		Markdown:   "# Test\nSuccess",
 	}
 
-	ref, err := sink.Deliver(context.Background(), pm)
+	ref, err := sink.Deliver(context.Background(), report)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -44,8 +44,8 @@ func TestFileSink_Deliver(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if string(content) != pm.Markdown {
-		t.Errorf("expected %q, got %q", pm.Markdown, string(content))
+	if string(content) != report.Markdown {
+		t.Errorf("expected %q, got %q", report.Markdown, string(content))
 	}
 }
 

@@ -1,7 +1,7 @@
-"""GPU state artifacts (sanitized dumps, XID logs, SDC reports, stack traces) in the postmortem.
+"""Sanitized GPU artifacts (dumps, XID logs, SDC reports, stack traces) in the incident report.
 
 They are used twice: summarized/inlined in the prompt so the model can reason about them, and
-appended verbatim after generation so the human reading the postmortem has the exact evidence.
+appended verbatim after generation so the human reading the incident report has the exact evidence.
 The model is told not to reproduce them; if it does anyway, strip_echoed_artifacts removes the
 copy so the appendix is the only one.
 """

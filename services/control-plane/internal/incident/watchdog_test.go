@@ -213,7 +213,7 @@ func TestWatchdog_ExpiringDeferralMarksCorrupt(t *testing.T) {
 		WorkerID:     "worker-defer-1",
 		ErrorType:    string(state.FailureECCBurst),
 		IncidentID:   "inc_defer_1",
-		CurrentState: string(state.WorkerPostmortemRequested),
+		CurrentState: string(state.WorkerReportRequested),
 		UpdatedAt:    time.Now().UTC(),
 	}, "", 0, 0)
 

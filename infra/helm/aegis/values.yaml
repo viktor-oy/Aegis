@@ -57,15 +57,15 @@ composer:
   image: "aegis-composer:latest"
   imagePullPolicy: IfNotPresent
   kafkaBootstrapServers: "aegis-kafka.aegis-system.svc.cluster.local:9092"
-  groupId: "aegis-postmortem-composer"
-  inputTopic: "aegis.postmortem.requested"
-  outputTopic: "aegis.postmortem.generated"
+  groupId: "aegis-report-composer"
+  inputTopic: "aegis.report.requested"
+  outputTopic: "aegis.report.generated"
   llmBaseUrl: "http://aegis-llm.aegis-system.svc.cluster.local:11434/v1"
   llmModel: "qwen2.5:0.5b"
   # live | simulated (no model needed; see services/composer/llm_client.py)
   inferenceMode: "live"
   port: 8080
-  postmortem:
+  report:
     labels:
       workerId: "Worker ID [{{ .Release.Namespace }}]"
       incidentId: "Incident ID"
@@ -124,7 +124,7 @@ sink:
   debug: "false"
   fileSink:
     enabled: false
-    path: "/tmp/aegis-postmortems"
+    path: "/tmp/aegis-reports"
   emailSink:
     enabled: false
   resources:

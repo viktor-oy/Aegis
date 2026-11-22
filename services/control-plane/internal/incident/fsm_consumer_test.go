@@ -12,7 +12,7 @@ import (
 	"github.com/aegis/aegis/services/control-plane/internal/state"
 )
 
-func TestFSMConsumer_PostmortemGenerated(t *testing.T) {
+func TestFSMConsumer_ReportGenerated(t *testing.T) {
 	store := testutil.NewMockStore()
 	pub := &testutil.MockPublisher{}
 	consumer := NewFSMConsumer(store, pub, "cp-test")
@@ -22,11 +22,11 @@ func TestFSMConsumer_PostmortemGenerated(t *testing.T) {
 		WorkerID:     "worker-1",
 		ErrorType:    string(state.FailureECCBurst),
 		IncidentID:   "inc_pm_1",
-		CurrentState: string(state.WorkerPostmortemRequested),
+		CurrentState: string(state.WorkerReportRequested),
 	}, "", 0, 0)
 
 	env := state.EventEnvelope{
-		EventType:  TopicPostmortemGenerated,
+		EventType:  TopicReportGenerated,
 		IncidentID: "inc_pm_1",
 		WorkerID:   "worker-1",
 		Payload: map[string]any{
@@ -35,7 +35,7 @@ func TestFSMConsumer_PostmortemGenerated(t *testing.T) {
 	}
 	data, _ := json.Marshal(env)
 
-	if err := consumer.ConsumeEvent(ctx, TopicPostmortemGenerated, 0, 0, data); err != nil {
+	if err := consumer.ConsumeEvent(ctx, TopicReportGenerated, 0, 0, data); err != nil {
 		t.Fatalf("ConsumeEvent failed: %v", err)
 	}
 
@@ -160,17 +160,17 @@ func TestFSMConsumer_CorruptMarkerRejectsValidTransitions(t *testing.T) {
 	// Inject a DLQ marker signifying this FSM is already corrupt
 	_ = store.SetDLQMarker(ctx, "worker-corrupt-1", string(state.FailureLatencySpike), "illegal transition previously occurred")
 
-	// Set current state to POSTMORTEM_REQUESTED
+	// Set current state to REPORT_REQUESTED
 	_ = store.SetWorkerState(ctx, membership.WorkerState{
 		WorkerID:     "worker-corrupt-1",
 		ErrorType:    string(state.FailureLatencySpike),
 		IncidentID:   "inc_corrupt_1",
-		CurrentState: string(state.WorkerPostmortemRequested),
+		CurrentState: string(state.WorkerReportRequested),
 	}, "", 0, 0)
 
-	// Create a normally VALID transition event: PostmortemRequested -> PostmortemGenerated
+	// Create a normally VALID transition event: ReportRequested -> ReportGenerated
 	env := state.EventEnvelope{
-		EventType:     TopicPostmortemGenerated,
+		EventType:     TopicReportGenerated,
 		IncidentID:    "inc_corrupt_1",
 		WorkerID:      "worker-corrupt-1",
 		CorrelationID: "corr-123",
@@ -180,15 +180,15 @@ func TestFSMConsumer_CorruptMarkerRejectsValidTransitions(t *testing.T) {
 	}
 	data, _ := json.Marshal(env)
 
-	err := consumer.ConsumeEvent(ctx, TopicPostmortemGenerated, 0, 0, data)
+	err := consumer.ConsumeEvent(ctx, TopicReportGenerated, 0, 0, data)
 	if err != nil {
 		t.Fatalf("expected nil error (graceful drop) when processing corrupt FSM, got: %v", err)
 	}
 
-	// Verify state was NOT updated (should still be PostmortemRequested, NOT Generated)
+	// Verify state was NOT updated (should still be ReportRequested, NOT Generated)
 	st, _ := store.GetWorkerState(ctx, "worker-corrupt-1", string(state.FailureLatencySpike))
-	if st.CurrentState != string(state.WorkerPostmortemRequested) {
-		t.Fatalf("expected state to remain frozen at %s, got %s", state.WorkerPostmortemRequested, st.CurrentState)
+	if st.CurrentState != string(state.WorkerReportRequested) {
+		t.Fatalf("expected state to remain frozen at %s, got %s", state.WorkerReportRequested, st.CurrentState)
 	}
 }
 
@@ -203,7 +203,7 @@ func TestFSMConsumer_DeferredDelivery_MatchesIncident(t *testing.T) {
 		WorkerID:     "worker-def-1",
 		ErrorType:    string(state.FailureECCBurst),
 		IncidentID:   "inc_def_1",
-		CurrentState: string(state.WorkerPostmortemRequested),
+		CurrentState: string(state.WorkerReportRequested),
 	}, "", 0, 0)
 
 	// Inject a deferred DELIVERED event matching this incident
@@ -215,9 +215,9 @@ func TestFSMConsumer_DeferredDelivery_MatchesIncident(t *testing.T) {
 	defData, _ := json.Marshal(defPayload)
 	_ = store.DeferEvent(ctx, "worker-def-1", string(state.FailureECCBurst), TopicDeliveryStatus, defData, 5*time.Minute)
 
-	// Consume POSTMORTEM_GENERATED (which triggers the check for deferred delivery)
+	// Consume REPORT_GENERATED (which triggers the check for deferred delivery)
 	env := state.EventEnvelope{
-		EventType:     TopicPostmortemGenerated,
+		EventType:     TopicReportGenerated,
 		IncidentID:    "inc_def_1",
 		WorkerID:      "worker-def-1",
 		CorrelationID: "corr-123",
@@ -227,7 +227,7 @@ func TestFSMConsumer_DeferredDelivery_MatchesIncident(t *testing.T) {
 	}
 	data, _ := json.Marshal(env)
 
-	if err := consumer.ConsumeEvent(ctx, TopicPostmortemGenerated, 0, 0, data); err != nil {
+	if err := consumer.ConsumeEvent(ctx, TopicReportGenerated, 0, 0, data); err != nil {
 		t.Fatalf("ConsumeEvent failed: %v", err)
 	}
 
@@ -252,7 +252,7 @@ func TestFSMConsumer_DeferredDelivery_IgnoresStale(t *testing.T) {
 		WorkerID:     "worker-def-2",
 		ErrorType:    string(state.FailureECCBurst),
 		IncidentID:   "inc_def_2_NEW",
-		CurrentState: string(state.WorkerPostmortemRequested),
+		CurrentState: string(state.WorkerReportRequested),
 	}, "", 0, 0)
 
 	// Inject a deferred DELIVERED event from an OLD incident
@@ -264,9 +264,9 @@ func TestFSMConsumer_DeferredDelivery_IgnoresStale(t *testing.T) {
 	defData, _ := json.Marshal(defPayload)
 	_ = store.DeferEvent(ctx, "worker-def-2", string(state.FailureECCBurst), TopicDeliveryStatus, defData, 5*time.Minute)
 
-	// Consume POSTMORTEM_GENERATED for the NEW incident
+	// Consume REPORT_GENERATED for the NEW incident
 	env := state.EventEnvelope{
-		EventType:     TopicPostmortemGenerated,
+		EventType:     TopicReportGenerated,
 		IncidentID:    "inc_def_2_NEW",
 		WorkerID:      "worker-def-2",
 		CorrelationID: "corr-new",
@@ -276,7 +276,7 @@ func TestFSMConsumer_DeferredDelivery_IgnoresStale(t *testing.T) {
 	}
 	data, _ := json.Marshal(env)
 
-	if err := consumer.ConsumeEvent(ctx, TopicPostmortemGenerated, 0, 0, data); err != nil {
+	if err := consumer.ConsumeEvent(ctx, TopicReportGenerated, 0, 0, data); err != nil {
 		t.Fatalf("ConsumeEvent failed: %v", err)
 	}
 

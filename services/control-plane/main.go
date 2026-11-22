@@ -324,7 +324,7 @@ func fsmConsumerLoop(ctx context.Context, consumer *incident.FSMConsumer, broker
 	}
 
 	topics := []string{
-		incident.TopicPostmortemGenerated,
+		incident.TopicReportGenerated,
 		incident.TopicDeliveryStatus,
 		incident.TopicDeliveryDLQ,
 	}

@@ -13,8 +13,8 @@ const (
 	WorkerSuspected            WorkerHealthState = "SUSPECTED"
 	WorkerDiagnosticsTriggered WorkerHealthState = "DIAGNOSTICS_TRIGGERED"
 	WorkerDiagnosticsCollected WorkerHealthState = "DIAGNOSTICS_COLLECTED"
-	WorkerPostmortemRequested  WorkerHealthState = "POSTMORTEM_REQUESTED"
-	WorkerPostmortemGenerated  WorkerHealthState = "POSTMORTEM_GENERATED"
+	WorkerReportRequested      WorkerHealthState = "REPORT_REQUESTED"
+	WorkerReportGenerated      WorkerHealthState = "REPORT_GENERATED"
 	WorkerDeliveryInProgress   WorkerHealthState = "DELIVERY_IN_PROGRESS"
 	WorkerDelivered            WorkerHealthState = "DELIVERED"
 	WorkerDeliveryFailed       WorkerHealthState = "DELIVERY_FAILED"
@@ -207,7 +207,7 @@ type DetectionResult struct {
 	Reason        string
 	ObservedAt    time.Time
 	CorrelationID string
-	// GPU context for the postmortem: the worker's GPUs and SDC verdicts at detection time, and
+	// GPU context for the incident report: the worker's GPUs and SDC verdicts at detection time, and
 	// the latest artifact of each kind the agent sent (cached per worker, see detection.Window).
 	GPUs       []GPUSample
 	SDCResults []SDCResult

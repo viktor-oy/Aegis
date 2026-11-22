@@ -11,7 +11,7 @@ from .artifacts import artifacts_of, render_appendix, strip_echoed_artifacts
 from .llm_client import InferenceClient
 from .prompt import build_prompt
 from .redaction import Redactor, default_redactor
-from .validator import validate_postmortem
+from .validator import validate_report
 
 
 def load_prompt_string(env_var: str, default_file_path: str, name: str) -> str:
@@ -47,7 +47,7 @@ def load_prompt_string(env_var: str, default_file_path: str, name: str) -> str:
 
 
 @dataclass(frozen=True)
-class GeneratedPostmortem:
+class GeneratedReport:
     event_type: str
     incident_id: str
     worker_id: str
@@ -77,7 +77,7 @@ class ComposerService:
     def __init__(
         self,
         inference_client: InferenceClient,
-        prompt_version: str = "aegis-postmortem-v2",
+        prompt_version: str = "aegis-report-v3",
         redactor: Redactor | None = None,
     ) -> None:
         self.inference_client = inference_client
@@ -87,9 +87,9 @@ class ComposerService:
             os.getenv("AEGIS_COMPOSER_ARTIFACT_INLINE_LIMIT") or "4096"
         )
 
-        self.label_worker_id = os.getenv("POSTMORTEM_LABEL_WORKER_ID", "Worker ID")
-        self.label_incident_id = os.getenv("POSTMORTEM_LABEL_INCIDENT_ID", "Incident ID")
-        self.label_event_id = os.getenv("POSTMORTEM_LABEL_EVENT_ID", "Event ID")
+        self.label_worker_id = os.getenv("REPORT_LABEL_WORKER_ID", "Worker ID")
+        self.label_incident_id = os.getenv("REPORT_LABEL_INCIDENT_ID", "Incident ID")
+        self.label_event_id = os.getenv("REPORT_LABEL_EVENT_ID", "Event ID")
 
         prompts_dir = Path(__file__).parent / "prompts"
         self.sys_arch = load_prompt_string(
@@ -99,15 +99,15 @@ class ComposerService:
         )
         self.format_prompt = load_prompt_string(
             "AEGIS_COMPOSER_FORMAT_PROMPT",
-            str(prompts_dir / "postmortem-format.md"),
-            "Postmortem Format",
+            str(prompts_dir / "report-format.md"),
+            "Report Format",
         )
 
     async def compose(
         self,
         diagnostic_event: dict[str, object],
         guidance: dict[str, object] | None = None,
-    ) -> GeneratedPostmortem:
+    ) -> GeneratedReport:
         incident_id = str(diagnostic_event["incident_id"])
         worker_id = str(diagnostic_event["worker_id"])
         correlation_id = str(diagnostic_event.get("correlation_id", ""))
@@ -176,17 +176,17 @@ class ComposerService:
             )
 
         logger.info(
-            f"Validating generated postmortem for incident {incident_id}",
+            f"Validating generated report for incident {incident_id}",
             extra={
                 "component": "COMPOSER_SERVICE",
-                "event": "VALIDATE_POSTMORTEM",
+                "event": "VALIDATE_REPORT",
                 "incident_id": incident_id,
             },
         )
-        validation = validate_postmortem(markdown, incident_id=incident_id, worker_id=worker_id)
+        validation = validate_report(markdown, incident_id=incident_id, worker_id=worker_id)
         if not validation.ok:
             logger.warning(
-                f"Postmortem validation failed for incident {incident_id}: {validation.errors}",
+                f"Report validation failed for incident {incident_id}: {validation.errors}",
                 extra={
                     "component": "COMPOSER_SERVICE",
                     "event": "VALIDATION_FAILED",
@@ -210,7 +210,7 @@ class ComposerService:
             )
         else:
             logger.info(
-                f"Postmortem validation successful for incident {incident_id}",
+                f"Report validation successful for incident {incident_id}",
                 extra={
                     "component": "COMPOSER_SERVICE",
                     "event": "VALIDATION_SUCCESS",
@@ -228,8 +228,8 @@ class ComposerService:
             guarded_artifacts.append({**a, "content": content.text})
         markdown = markdown.rstrip("\n") + "\n" + render_appendix(guarded_artifacts)
 
-        return GeneratedPostmortem(
-            event_type="aegis.postmortem.generated",
+        return GeneratedReport(
+            event_type="aegis.report.generated",
             incident_id=incident_id,
             worker_id=worker_id,
             markdown=markdown,

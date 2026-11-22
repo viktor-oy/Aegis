@@ -10,24 +10,24 @@ import (
 
 type mockSink struct {
 	name        string
-	deliverFunc func(ctx context.Context, postmortem types.Postmortem) (string, error)
+	deliverFunc func(ctx context.Context, report types.IncidentReport) (string, error)
 }
 
 func (m *mockSink) Name() string { return m.name }
-func (m *mockSink) Deliver(ctx context.Context, postmortem types.Postmortem) (string, error) {
-	return m.deliverFunc(ctx, postmortem)
+func (m *mockSink) Deliver(ctx context.Context, report types.IncidentReport) (string, error) {
+	return m.deliverFunc(ctx, report)
 }
 
 func TestWorker_Deliver(t *testing.T) {
 	sink1 := &mockSink{
 		name: "sink1",
-		deliverFunc: func(ctx context.Context, postmortem types.Postmortem) (string, error) {
+		deliverFunc: func(ctx context.Context, report types.IncidentReport) (string, error) {
 			return "ref1", nil
 		},
 	}
 	sink2 := &mockSink{
 		name: "sink2",
-		deliverFunc: func(ctx context.Context, postmortem types.Postmortem) (string, error) {
+		deliverFunc: func(ctx context.Context, report types.IncidentReport) (string, error) {
 			return "", errors.New("fail")
 		},
 	}
@@ -35,12 +35,12 @@ func TestWorker_Deliver(t *testing.T) {
 	pub := &MemoryStatusPublisher{}
 	worker := NewWorker([]Sink{sink1, sink2}, pub, 2)
 
-	pm := types.Postmortem{
+	report := types.IncidentReport{
 		IncidentID: "test-incident",
 		WorkerID:   "aegis-system--test-worker",
 	}
 
-	results, err := worker.Deliver(context.Background(), pm)
+	results, err := worker.Deliver(context.Background(), report)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

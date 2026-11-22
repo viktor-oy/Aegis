@@ -39,7 +39,7 @@ std::string Pseudonymizer::Pseudonymize(std::string_view kind, std::string_view 
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
   const auto* bytes = reinterpret_cast<const unsigned char*>(message.data());
   HMAC(EVP_sha256(), key_.data(), static_cast<int>(key_.size()), bytes, message.size(), mac.data(), &mac_len);
-  // 64 bits is plenty to tell a fleet's GPUs apart and short enough to read in a postmortem.
+  // 64 bits is plenty to tell a fleet's GPUs apart and short enough to read in an incident report.
   return absl::StrCat("ps_", ToHex(mac.data(), std::min<std::size_t>(mac_len, 8)));
 }
 

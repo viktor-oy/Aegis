@@ -174,7 +174,7 @@ func (cp *ControlPlane) ExpireHeartbeats(ctx context.Context, monotonicNow time.
 			continue
 		}
 		result := detection.MissedHeartbeat(expired.WorkerID, expired.DeadlineAt, "", cp.rules)
-		// The agent is gone, so its last window is all the GPU context the postmortem will get.
+		// The agent is gone, so its last window is all the GPU context the incident report will get.
 		cp.mu.Lock()
 		if w := cp.windows[expired.WorkerID]; w != nil {
 			if last, ok := w.Latest(); ok {

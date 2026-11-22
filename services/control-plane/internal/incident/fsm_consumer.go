@@ -16,9 +16,9 @@ import (
 )
 
 var (
-	TopicPostmortemGenerated = getEnvOrDefault("AEGIS_TOPIC_POSTMORTEM_GENERATED", "aegis.postmortem.generated")
-	TopicDeliveryStatus      = getEnvOrDefault("AEGIS_TOPIC_DELIVERY_STATUS", "aegis.postmortem.delivery.status")
-	TopicDeliveryDLQ         = getEnvOrDefault("AEGIS_TOPIC_DELIVERY_DLQ", "aegis.postmortem.delivery.dlq")
+	TopicReportGenerated = getEnvOrDefault("AEGIS_TOPIC_REPORT_GENERATED", "aegis.report.generated")
+	TopicDeliveryStatus  = getEnvOrDefault("AEGIS_TOPIC_DELIVERY_STATUS", "aegis.report.delivery.status")
+	TopicDeliveryDLQ     = getEnvOrDefault("AEGIS_TOPIC_DELIVERY_DLQ", "aegis.report.delivery.dlq")
 )
 
 func getEnvOrDefault(key, fallback string) string {
@@ -53,16 +53,16 @@ func (c *FSMConsumer) ConsumeEvent(ctx context.Context, topic string, partition 
 	}
 
 	switch topic {
-	case TopicPostmortemGenerated:
-		return c.handlePostmortemGenerated(ctx, topic, partition, offset, value)
+	case TopicReportGenerated:
+		return c.handleReportGenerated(ctx, topic, partition, offset, value)
 	case TopicDeliveryStatus, TopicDeliveryDLQ:
 		return c.handleDeliveryStatus(ctx, topic, partition, offset, value, false)
 	default:
 		// Also inspect json envelope EventType in case topic name is generic
 		var env state.EventEnvelope
 		if err := json.Unmarshal(value, &env); err == nil {
-			if env.EventType == TopicPostmortemGenerated {
-				return c.handlePostmortemGenerated(ctx, topic, partition, offset, value)
+			if env.EventType == TopicReportGenerated {
+				return c.handleReportGenerated(ctx, topic, partition, offset, value)
 			}
 		}
 		slog.Debug("ignored unhandled topic", "component", "FSM_CONSUMER", "event", "KAFKA_IGNORED", "topic", topic)
@@ -70,10 +70,10 @@ func (c *FSMConsumer) ConsumeEvent(ctx context.Context, topic string, partition 
 	}
 }
 
-func (c *FSMConsumer) handlePostmortemGenerated(ctx context.Context, topic string, partition int, offset int64, value []byte) error {
+func (c *FSMConsumer) handleReportGenerated(ctx context.Context, topic string, partition int, offset int64, value []byte) error {
 	var env state.EventEnvelope
 	if err := json.Unmarshal(value, &env); err != nil {
-		return fmt.Errorf("fsm_consumer: unmarshal postmortem generated envelope: %w", err)
+		return fmt.Errorf("fsm_consumer: unmarshal report generated envelope: %w", err)
 	}
 
 	workerID := env.WorkerID
@@ -115,12 +115,12 @@ func (c *FSMConsumer) handlePostmortemGenerated(ctx context.Context, topic strin
 
 	locked, err := c.store.AcquireFSMLock(ctx, workerID, errorType, incidentID, 5*time.Second)
 	if err != nil || !locked {
-		slog.Debug("could not acquire lock for postmortem generated, skipping", "worker_id", workerID, "error_type", errorType)
+		slog.Debug("could not acquire lock for report generated, skipping", "worker_id", workerID, "error_type", errorType)
 		return nil
 	}
 	defer func() { _ = c.store.ReleaseFSMLock(ctx, workerID, errorType, incidentID) }()
 
-	if err := CheckDLQMarker(ctx, c.store, "Attempting to process postmortem generated event. Checking DLQ Marker.", "FSM_CONSUMER", "process_postmortem_generated", workerID, errorType, incidentID, correlationID); err != nil {
+	if err := CheckDLQMarker(ctx, c.store, "Attempting to process report generated event. Checking DLQ Marker.", "FSM_CONSUMER", "process_report_generated", workerID, errorType, incidentID, correlationID); err != nil {
 		return nil
 	}
 
@@ -129,15 +129,15 @@ func (c *FSMConsumer) handlePostmortemGenerated(ctx context.Context, topic strin
 	// For any other state mismatch, we intentionally DO NOT skip, and that means if the next state if invalid
 	// the corruption marker could be triggered for absolute FSM trustworthiness.
 	if err == nil && existing != nil && (existing.CurrentState == string(state.WorkerResolved) || existing.CurrentState == string(state.WorkerHealthy)) {
-		slog.Debug("ignoring late postmortem event because FSM is already resolved or healthy", "component", "FSM_CONSUMER", "worker_id", workerID, "incident_id", incidentID, "state", existing.CurrentState)
+		slog.Debug("ignoring late incident report event because FSM is already resolved or healthy", "component", "FSM_CONSUMER", "worker_id", workerID, "incident_id", incidentID, "state", existing.CurrentState)
 		return nil
 	}
 
-	// Transition to POSTMORTEM_GENERATED
-	if err := executeFSMTransition(ctx, c.store, c.publisher, c.producer, "FSM_CONSUMER", workerID, errorType, incidentID, correlationID, state.WorkerPostmortemGenerated, topic, partition, offset); err != nil {
+	// Transition to REPORT_GENERATED
+	if err := executeFSMTransition(ctx, c.store, c.publisher, c.producer, "FSM_CONSUMER", workerID, errorType, incidentID, correlationID, state.WorkerReportGenerated, topic, partition, offset); err != nil {
 		return err
 	}
-	// Immediately transition to DELIVERY_IN_PROGRESS as delivery starts right after postmortem generation
+	// Immediately transition to DELIVERY_IN_PROGRESS as delivery starts right after incident report generation
 	if err := executeFSMTransition(ctx, c.store, c.publisher, c.producer, "FSM_CONSUMER", workerID, errorType, incidentID, correlationID, state.WorkerDeliveryInProgress, "", 0, 0); err != nil {
 		return err
 	}
@@ -254,7 +254,7 @@ func (c *FSMConsumer) handleDeliveryStatus(ctx context.Context, topic string, pa
 			fromState = state.WorkerHealthState(existing.CurrentState)
 		}
 
-		if fromState == state.WorkerPostmortemRequested {
+		if fromState == state.WorkerReportRequested {
 			// Early DELIVERED event race condition! Defer it instead of corrupting the FSM.
 			ttlSec := 15*60 + 120 // 17 minutes default
 			if val := os.Getenv("AEGIS_FSM_DEFERRAL_TTL_SECONDS"); val != "" {

@@ -33,7 +33,7 @@ composer:
   kafkaBootstrapServers: "aegis-kafka:9092"
   llmBaseUrl: "http://aegis-llm.aegis-system.svc.cluster.local:11434/v1"
   llmModel: "qwen2.5:0.5b"
-  postmortem:
+  report:
     labels:
       workerId: "Worker ID [{{ .Release.Namespace }}]"
       incidentId: "Incident ID"
@@ -82,7 +82,7 @@ sink:
   debug: "false"
   fileSink:
     enabled: true
-    path: "/tmp/aegis-postmortems"
+    path: "/tmp/aegis-reports"
   resources:
     requests:
       cpu: 10m

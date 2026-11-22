@@ -57,7 +57,7 @@ class OpenAICompatibleInferenceClient:
                 {
                     "role": "system",
                     "content": (
-                        "You write factual infrastructure incident postmortems from diagnostics. "
+                        "You write factual infrastructure incident reports from diagnostics. "
                         "Preserve event, incident, and worker IDs exactly in the final markdown."
                     ),
                 },
@@ -135,7 +135,7 @@ class SimulatedInferenceClient:
             else "No GPU artifacts were attached; the trigger reason is all we have."
         )
         body = [
-            f"# Incident Postmortem: {failure_type} on {worker_id}",
+            f"# Incident Report: {failure_type} on {worker_id}",
             "",
             "## Key Details",
             f"- Incident ID: {incident_id}",
@@ -144,7 +144,7 @@ class SimulatedInferenceClient:
             f"- Trigger reason: {reason}",
             "",
             "## Summary",
-            f"- Simulated postmortem (no model was called) for **{failure_type}**.",
+            f"- Simulated incident report (no model was called) for **{failure_type}**.",
             "",
             "## Detection",
             f"- The control plane rule `{failure_type}` fired: {reason}.",

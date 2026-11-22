@@ -2,23 +2,23 @@
 
 ## Overview
 
-Aegis is a watchdog control plane for your GPU/AI infra. It sits completely out-of-band so it never bottlenecks your actual inference requests. A C++ agent sits on every GPU node, reads the GPUs through NVML, and streams heartbeats, per-GPU telemetry and sanitized GPU artifacts to a Go control plane. The Go backend handles all the heavy lifting: sharding, deterministic failure detection, acquiring Etcd locks, and publishing incident events to Kafka. Finally, a downstream Composer service spits out a neat postmortem and hands it to sink workers for delivery.
+Aegis is a watchdog control plane for your GPU/AI infra. It sits completely out-of-band so it never bottlenecks your actual inference requests. A C++ agent sits on every GPU node, reads the GPUs through NVML, and streams heartbeats, per-GPU telemetry and sanitized GPU artifacts to a Go control plane. The Go backend handles all the heavy lifting: sharding, deterministic failure detection, acquiring Etcd locks, and publishing incident events to Kafka. Finally, a downstream Composer service spits out a neat incident report and hands it to sink workers for delivery.
 
 We treat inference servers (vLLM, KServe, Triton), file paths, and Email SMTP as external, black-box systems. Aegis integrates with them through narrow adapters. The golden rule: we never let a flaky AI endpoint dictate whether a worker is actually dead.
 
 ## Problem Statement
 
-AI infra is messy. GPUs overheat, VRAM blows up, model servers crash, and networks randomly partition. We needed a deterministic way to catch these failures instantly, grab diagnostic context before it's lost, and fan out a useful postmortem—all without letting our observability tools couple tightly to our delivery systems.
+AI infra is messy. GPUs overheat, VRAM blows up, model servers crash, and networks randomly partition. We needed a deterministic way to catch these failures instantly, grab diagnostic context before it's lost, and fan out a useful incident report—all without letting our observability tools couple tightly to our delivery systems.
 
 ## Architecture Summary
 
 - Agents identify as `worker_id` = the agent pod (`<namespace>--<pod>`), plus `node_id` (the Kubernetes node) and the GPU UUIDs (physical `GPU-...`, MIG `MIG-...`, vGPU), and connect to the Control Plane (CP) via bootstrap URLs.
 - The Go CPs register themselves in Etcd and build a shared, in-memory consistent hash ring.
 - If an agent hits the wrong CP, the CP simply returns a network redirect hint to the rightful owner.
-- Worker state follows a strict state machine: `HEALTHY -> SUSPECTED -> DIAGNOSTICS_TRIGGERED -> DIAGNOSTICS_COLLECTED -> POSTMORTEM_REQUESTED -> POSTMORTEM_GENERATED -> DELIVERY_IN_PROGRESS -> DELIVERED/DELIVERY_FAILED -> RESOLVED`.
-- Kafka acts as the durable spine, carrying all incident, diagnostic, postmortem, retry, and DLQ events wrapped in a common envelope.
+- Worker state follows a strict state machine: `HEALTHY -> SUSPECTED -> DIAGNOSTICS_TRIGGERED -> DIAGNOSTICS_COLLECTED -> REPORT_REQUESTED -> REPORT_GENERATED -> DELIVERY_IN_PROGRESS -> DELIVERED/DELIVERY_FAILED -> RESOLVED`.
+- Kafka acts as the durable spine, carrying all incident, diagnostic, report, retry, and DLQ events wrapped in a common envelope.
 - The Composer only reaches out to an OpenAI-compatible endpoint *after* we've deterministically caught an incident.
-- Go Sink Workers handle the final mile: dumping postmortems to local files or Email via SMTP, complete with idempotency, retries, and dead-letter queues.
+- Go Sink Workers handle the final mile: dumping incident reports to local files or Email via SMTP, complete with idempotency, retries, and dead-letter queues.
 
 ## Control Plane FSM Architecture & Formal Verification
 
@@ -39,23 +39,23 @@ To enable blazing-fast, safe infrastructure resets during integration and chaos 
 #### Engineering Judgement: Short-Lived Mutex vs. Authoritative FSM State
 Aegis decouples short-lived distributed mutex locks (`aegis:cp:state:fsm:lock:<worker_id>:<error_type>`, default TTL 10m) from long-lived authoritative FSM state (`aegis:cp:state:worker:<worker_id>:<error_type>`). 
 - **The Short-Lived Mutex Lock** prevents race conditions across the *entire* lifecycle, perfectly synchronizing concurrent Control Plane replicas during initial suspicion (`SUSPECTED`) as well as synchronizing the CP with the asynchronous `FSMConsumer`. If a CP node experiences a Stop-The-World GC pause mid-transition, the unified lock ensures that downstream Kafka consumers safely block until the authoritative state is securely persisted.
-- **The Authoritative FSM State** persists the end-to-end incident lifecycle (`HEALTHY -> ... -> RESOLVED`) across asynchronous downstream services (Composer and Sinks). If diagnostics collection or LLM postmortem composition exceeds 10 minutes, the distributed mutex lock expires safely while the authoritative FSM state prevents duplicate incident triggering for that failure mode.
+- **The Authoritative FSM State** persists the end-to-end incident lifecycle (`HEALTHY -> ... -> RESOLVED`) across asynchronous downstream services (Composer and Sinks). If diagnostics collection or LLM incident report composition exceeds 10 minutes, the distributed mutex lock expires safely while the authoritative FSM state prevents duplicate incident triggering for that failure mode.
 
 #### Engineering Judgement: FSM Handoff via Etcd Between Control Planes
-Control Plane replicas are entirely stateless regarding FSM logic, relying exclusively on Etcd for state handoff. If a CP node crashes or the consistent hash ring rebalances due to scaling, the newly assigned CP node for a given `worker_id` seamlessly inherits the exact FSM state, timeline, and correlation IDs from Etcd. This prevents "dropped incidents" and "duplicate postmortems" during Kubernetes autoscaling or rolling updates. Furthermore, because Etcd is the singular FSM authority, any state updates produced by asynchronous Kafka consumers (e.g., the downstream Composer emitting `POSTMORTEM_GENERATED`) are safely and deterministically applied to the FSM regardless of which CP replica happens to consume the Kafka event.
+Control Plane replicas are entirely stateless regarding FSM logic, relying exclusively on Etcd for state handoff. If a CP node crashes or the consistent hash ring rebalances due to scaling, the newly assigned CP node for a given `worker_id` seamlessly inherits the exact FSM state, timeline, and correlation IDs from Etcd. This prevents "dropped incidents" and "duplicate incident reports" during Kubernetes autoscaling or rolling updates. Furthermore, because Etcd is the singular FSM authority, any state updates produced by asynchronous Kafka consumers (e.g., the downstream Composer emitting `REPORT_GENERATED`) are safely and deterministically applied to the FSM regardless of which CP replica happens to consume the Kafka event.
 
 ### 2. State Transition Matrix
 Worker state progresses through a strict, formally verified sequence:
-`HEALTHY -> SUSPECTED -> DIAGNOSTICS_TRIGGERED -> DIAGNOSTICS_COLLECTED -> POSTMORTEM_REQUESTED -> POSTMORTEM_GENERATED -> DELIVERY_IN_PROGRESS -> DELIVERED/DELIVERY_FAILED -> RESOLVED`.
+`HEALTHY -> SUSPECTED -> DIAGNOSTICS_TRIGGERED -> DIAGNOSTICS_COLLECTED -> REPORT_REQUESTED -> REPORT_GENERATED -> DELIVERY_IN_PROGRESS -> DELIVERED/DELIVERY_FAILED -> RESOLVED`.
 
 | From State | Allowed Target States |
 | :--- | :--- |
 | `HEALTHY` | `SUSPECTED` |
 | `SUSPECTED` | `DIAGNOSTICS_TRIGGERED`, `RESOLVED` |
 | `DIAGNOSTICS_TRIGGERED` | `DIAGNOSTICS_COLLECTED` |
-| `DIAGNOSTICS_COLLECTED` | `POSTMORTEM_REQUESTED` |
-| `POSTMORTEM_REQUESTED` | `POSTMORTEM_GENERATED` |
-| `POSTMORTEM_GENERATED` | `DELIVERY_IN_PROGRESS` |
+| `DIAGNOSTICS_COLLECTED` | `REPORT_REQUESTED` |
+| `REPORT_REQUESTED` | `REPORT_GENERATED` |
+| `REPORT_GENERATED` | `DELIVERY_IN_PROGRESS` |
 | `DELIVERY_IN_PROGRESS` | `DELIVERED`, `DELIVERY_FAILED` |
 | `DELIVERY_FAILED` / `DELIVERED` | `RESOLVED` |
 
@@ -72,12 +72,12 @@ Control plane routing and state transitions are deterministic: **the Control Pla
 > The presence of a DLQ marker strictly blocks *any* subsequent FSM transitions—even technically valid ones. This enforces strict idempotency and freezes the timeline of a compromised state machine until it is manually repaired by an SRE using `--fix-corrupt-fsm`.
 
 ### 3. Out-of-Order Kafka Event Deferral (FSM Integrity)
-In a highly distributed, asynchronous environment like Aegis, Kafka events can arrive out of order. A classic race condition exists between the `Composer` (which generates postmortems) and the `Sink` (which delivers them):
-If the Composer successfully publishes `aegis.postmortem.generated`, the Sink instantly triggers and may publish `aegis.postmortem.delivery.status` (DELIVERED) back to the Control Plane *before* the Control Plane has actually consumed the `POSTMORTEM_GENERATED` event.
+In a highly distributed, asynchronous environment like Aegis, Kafka events can arrive out of order. A classic race condition exists between the `Composer` (which generates incident reports) and the `Sink` (which delivers them):
+If the Composer successfully publishes `aegis.report.generated`, the Sink instantly triggers and may publish `aegis.report.delivery.status` (DELIVERED) back to the Control Plane *before* the Control Plane has actually consumed the `REPORT_GENERATED` event.
 
-To prevent the FSM from throwing an illegal transition error (`POSTMORTEM_REQUESTED` -> `DELIVERED`), the Control Plane intercepts premature `DELIVERED` events. Instead of flagging the FSM as corrupt, it **defers** the event by temporarily buffering the raw Kafka payload into an Etcd key (`aegis:cp:state:defer:<worker_id>:<error_type>:<event_type>`).
+To prevent the FSM from throwing an illegal transition error (`REPORT_REQUESTED` -> `DELIVERED`), the Control Plane intercepts premature `DELIVERED` events. Instead of flagging the FSM as corrupt, it **defers** the event by temporarily buffering the raw Kafka payload into an Etcd key (`aegis:cp:state:defer:<worker_id>:<error_type>:<event_type>`).
 
-Once the delayed `POSTMORTEM_GENERATED` event finally arrives, the Control Plane fast-forwards the FSM to `POSTMORTEM_GENERATED`, dynamically pulls the deferred `DELIVERED` event from Etcd, and recursively applies it—cleanly completing the incident lifecycle without losing data or stalling the partition.
+Once the delayed `REPORT_GENERATED` event finally arrives, the Control Plane fast-forwards the FSM to `REPORT_GENERATED`, dynamically pulls the deferred `DELIVERED` event from Etcd, and recursively applies it—cleanly completing the incident lifecycle without losing data or stalling the partition.
 
 If the prerequisite event never arrives, the background Watchdog automatically scans expiring deferral keys and will force a DLQ corruption marker to highlight the missing upstream dependency.
 
@@ -194,28 +194,28 @@ Tilt applies the Helm/Kustomize artifacts. We use live update rules so your Pyth
 
 > [!TIP]
 > **Configuring the Local LLM Model (Ollama)**
-> By default the LLM pod pulls `qwen2.5:0.5b` on its first start into `~/.aegis-ollama-cache` (mounted into the kind nodes), so later clusters reuse it. It's a compact (~400 MB) sub-1B model that reliably generates structured Markdown postmortems without failing formatting validation. You can customize the model to any Ollama or Qwen model between 0.5B and 2B parameters (e.g., `qwen2.5:1.5b`, `llama3.2:1b`, `gemma2:2b`). While you can override the model at runtime using the `OLLAMA_MODEL` environment variable (e.g., `OLLAMA_MODEL=llama3.2:1b make dev-up`), manually updating the `OLLAMA_MODEL` default in `Tiltfile.infra` is recommended if you work with a different model regularly. The pod stays unready until the model is pulled.
+> By default the LLM pod pulls `qwen2.5:0.5b` on its first start into `~/.aegis-ollama-cache` (mounted into the kind nodes), so later clusters reuse it. It's a compact (~400 MB) sub-1B model that reliably generates structured Markdown incident reports without failing formatting validation. You can customize the model to any Ollama or Qwen model between 0.5B and 2B parameters (e.g., `qwen2.5:1.5b`, `llama3.2:1b`, `gemma2:2b`). While you can override the model at runtime using the `OLLAMA_MODEL` environment variable (e.g., `OLLAMA_MODEL=llama3.2:1b make dev-up`), manually updating the `OLLAMA_MODEL` default in `Tiltfile.infra` is recommended if you work with a different model regularly. The pod stays unready until the model is pulled.
 >
 > [!IMPORTANT]
 > **Shared Infrastructure Impact**
-> Because `Tiltfile` includes `Tiltfile.infra`, manually changing the default `OLLAMA_MODEL` parameter in `Tiltfile.infra` will affect both direct Aegis development runs (`make dev-up`) and full integration test suites (`make test-intg`). Ensure any selected model consistently passes both postmortem Markdown validation and integration tests.
+> Because `Tiltfile` includes `Tiltfile.infra`, manually changing the default `OLLAMA_MODEL` parameter in `Tiltfile.infra` will affect both direct Aegis development runs (`make dev-up`) and full integration test suites (`make test-intg`). Ensure any selected model consistently passes both incident report Markdown validation and integration tests.
 
 ## Services
 
 - `aegis-control-plane`: The Go brains. Handles ownership, ingestion, failure detection, incident locks, diagnostics, and Kafka publication. Configured via `AEGIS_CP_ADDRESS`, `AEGIS_GRPC_ADDRESS`, `AEGIS_ETCD_ENDPOINTS`, `AEGIS_KAFKA_BROKERS`, `AEGIS_MEMBERSHIP_INTERVAL`, `AEGIS_FSM_GROUP_ID`, and `AEGIS_GRPC_MAX_MSG_SIZE` (in bytes, for accepting large diagnostic payloads). It fully supports multicore telemetry consumption.
 - `aegis-agent`: The C++ GPU worker agent (one per GPU node). Real GPUs via NVML, simulated ones via NVIDIA's nvml-mock, idle-time silent-data-corruption tests via DCGM, sanitized GPU state dumps and stack traces. See [GPU Agent (C++)](#gpu-agent-c) below.
-- `aegis-composer`: The Postmortem Composer (Python, FastAPI, Kafka). It grabs diagnostics, formats them via an OpenAI-compatible endpoint, validates the Markdown, appends the exact sanitized GPU artifacts as an appendix, and throws the generated postmortem back into Kafka. Also exposes a synchronous API endpoint for quick testing.
+- `aegis-composer`: The Incident Report Composer (Python, FastAPI, Kafka). It grabs diagnostics, formats them via an OpenAI-compatible endpoint, validates the Markdown, appends the exact sanitized GPU artifacts as an appendix, and throws the generated incident report back into Kafka. Also exposes a synchronous API endpoint for quick testing.
 
 #### Composer Configuration
 - `AEGIS_COMPOSER_GROUP_ID`: Kafka consumer group for Composer.
 - `AEGIS_COMPOSER_INPUT_TOPIC`: Kafka topic Composer consumes diagnostics from.
-- `AEGIS_COMPOSER_OUTPUT_TOPIC`: Kafka topic Composer publishes postmortems to.
+- `AEGIS_COMPOSER_OUTPUT_TOPIC`: Kafka topic Composer publishes incident reports to.
 - `AEGIS_COMPOSER_INFERENCE_MODE`: `live` (default, the OpenAI-compatible endpoint) or `simulated` (a deterministic stand-in, no model needed). `AEGIS_COMPOSER_SIM_LATENCY_MS` and `AEGIS_COMPOSER_SIM_FAILURE=none|error|invalid_markdown|echo_artifacts` exercise the slow and unhappy paths. `make test-composer-intg` runs the Kafka round trip both ways: against the in-cluster model, and simulated with `echo_artifacts` (no model needed) to check the appendix, the echo stripping and the redaction guard.
 - `AEGIS_COMPOSER_ARTIFACT_INLINE_LIMIT`: artifacts up to this many bytes (default `4096`) go into the prompt whole; bigger ones go in as their summary.
 - `AEGIS_REDACTION_PATTERNS`: path to the redaction rules (default `contracts/redaction/patterns.json`, the same file the agent compiles in).
 
 > [!NOTE]
-> **GPU artifacts: in the prompt for reasoning, in the postmortem for evidence**
+> **GPU artifacts: in the prompt for reasoning, in the incident report for evidence**
 > The prompt gets a "GPU STATE CONTEXT (reference only)" block (affected GPU, artifact summaries, small artifacts inline) and is told not to reproduce any of it. After generation the Composer strips any copy the model wrote anyway (an appendix-like section, a fenced block mostly made of artifact lines, a run of verbatim lines), validates the body, and only then appends `## Appendix: Diagnostic Artifacts` with the exact content. The prompt and the appendix both go through a last redaction pass first: the LLM endpoint is where data actually leaves the cluster, so the Composer doesn't trust that every producer scrubbed correctly.
 
 > [!TIP]
@@ -227,9 +227,9 @@ Composer embeds its default system architecture and formatting prompts from the 
 - `AEGIS_COMPOSER_SYS_ARCH_PROMPT`: Overrides the system architecture context.
 - `AEGIS_COMPOSER_FORMAT_PROMPT`: Overrides the LLM formatting guidelines.
 
-Alternatively, you can volume mount your custom markdown files directly into the `/workspace/services/composer/prompts/` directory (e.g., overriding `postmortem-format.md` or `system-architecture.md`) to replace the default prompts without using environment variables.
+Alternatively, you can volume mount your custom markdown files directly into the `/workspace/services/composer/prompts/` directory (e.g., overriding `report-format.md` or `system-architecture.md`) to replace the default prompts without using environment variables.
 
-- `aegis-sink`: The Go Kafka consumer that handles the final delivery of postmortems to File systems and Email.
+- `aegis-sink`: The Go Kafka consumer that handles the final delivery of incident reports to File systems and Email.
   - **Email Sink Config**: `AEGIS_EMAIL_SINK_ENABLED`, `AEGIS_SMTP_HOST`, `AEGIS_SMTP_PORT`, `AEGIS_SMTP_USER`, `AEGIS_SMTP_PASS`, `AEGIS_SMTP_TO`, `AEGIS_SMTP_FROM`.
 
 ## GPU Agent (C++)
@@ -309,12 +309,12 @@ make gpu-mock-ctl ARGS="reset --gpu all"
 - `aegis.incident.detected`
 - `aegis.diagnostics.requested`
 - `aegis.diagnostics.collected`
-- `aegis.postmortem.requested`
-- `aegis.postmortem.generated`
-- `aegis.postmortem.delivery.requested`
-- `aegis.postmortem.delivery.status`
-- `aegis.postmortem.delivery.retry`
-- `aegis.postmortem.delivery.dlq`
+- `aegis.report.requested`
+- `aegis.report.generated`
+- `aegis.report.delivery.requested`
+- `aegis.report.delivery.status`
+- `aegis.report.delivery.retry`
+- `aegis.report.delivery.dlq`
 - `aegis.cp.corrupt-fsm.dlq`
 
 ## DLQ Log Compaction Semantics & Tombstone Retention
@@ -335,24 +335,24 @@ We configure custom retention and compaction thresholds on `aegis.cp.corrupt-fsm
 - `min.cleanable.dirty.ratio: "0.01"`: Triggers the background Kafka log cleaner as soon as 1% of closed segment log data is dirty or tombstoned. This aggressive compaction ensures that operators inspecting DLQ topics see an un-bloated, authoritative snapshot of currently corrupt worker FSMs without scanning historical noise.
 - `delete.retention.ms: "60000"`: Retains tombstone records (messages where `value=null` published when an SRE repairs a corrupt FSM) for exactly 60 seconds before permanent physical removal from the Clean Section. This 60-second window gives offline or restarting monitoring consumers sufficient time to observe that a corrupt FSM marker was cleared, while preventing tombstone garbage from indefinitely bloating the compacted log.
 
-### 2. SRE Replay & Postmortem Regeneration Workflows
-In operational environments, an SRE may intentionally reset a Kafka consumer group offset (e.g., using `aegis-cli` or `kafka-consumer-groups.sh`) to re-consume diagnostic payloads and regenerate a postmortem after an AI model or prompt upgrade. 
+### 2. SRE Replay & Incident Report Regeneration Workflows
+In operational environments, an SRE may intentionally reset a Kafka consumer group offset (e.g., using `aegis-cli` or `kafka-consumer-groups.sh`) to re-consume diagnostic payloads and regenerate an incident report after an AI model or prompt upgrade. 
 > [!IMPORTANT]
 > **Operational Idempotency Guarantees**
-> When an SRE intentionally resets a consumer group offset to replay and regenerate a postmortem, receiving the newly generated postmortem in their email inbox is typically desired. Downstream email and file sink workers treat replayed `POSTMORTEM_GENERATED` events as authoritative updates, executing idempotently without dropping intentional re-deliveries.
+> When an SRE intentionally resets a consumer group offset to replay and regenerate an incident report, receiving the newly generated incident report in their email inbox is typically desired. Downstream email and file sink workers treat replayed `REPORT_GENERATED` events as authoritative updates, executing idempotently without dropping intentional re-deliveries.
 
 ## Workflows
 
-**Postmortem workflow:**
+**Incident report workflow:**
 
 ```text
-Agent (sanitized telemetry + GPU artifacts) -> gRPC -> CP (deterministic incident, GPU context) -> Kafka -> Composer (redaction guard -> AI endpoint -> verbatim artifact appendix) -> Kafka generated postmortem
+Agent (sanitized telemetry + GPU artifacts) -> gRPC -> CP (deterministic incident, GPU context) -> Kafka -> Composer (redaction guard -> AI endpoint -> verbatim artifact appendix) -> Kafka generated incident report
 ```
 
 **Sink fanout workflow:**
 
 ```text
-Kafka generated postmortem -> Go Sink Workers -> File + Email -> status/retry/DLQ topics
+Kafka generated incident report -> Go Sink Workers -> File + Email -> status/retry/DLQ topics
 ```
 
 ## Observability
@@ -428,7 +428,7 @@ To keep testing consistent, output clean, and performance highly optimized acros
 
 1. **Go Test Runner (`gotestsum`)**: We don't natively run `go test` because it can be messy. The `Makefile` runs `gotest.tools/gotestsum` at `GOTESTSUM_VERSION` (v1.13.0) for all Go tests. You get beautifully formatted, colorized output and clean summaries, and we pass `--format standard-verbose` to make sure logs still stream in real-time.
 2. **Python Test Runner (`pytest`)**: Our Python `Makefile` targets enforce `--color=yes` and `--log-cli-level=INFO` because nobody likes reading raw monochrome logs.
-3. **Optimized Kafka State Wiping**: Wiping state between tests by deleting and recreating Kafka topics is agonizingly slow. Instead, we use a custom Python script (`scripts/wipe_infra_state.py`) that queries `infra/kafka/topics.yaml` for partition limits and securely deletes records for *exactly* the scoped topics via `kafka-delete-records.sh` (e.g. `"kafka:aegis.postmortem.generated"`). It's easily 100x faster than tearing down topics or bouncing JVM containers.
+3. **Optimized Kafka State Wiping**: Wiping state between tests by deleting and recreating Kafka topics is agonizingly slow. Instead, we use a custom Python script (`scripts/wipe_infra_state.py`) that queries `infra/kafka/topics.yaml` for partition limits and securely deletes records for *exactly* the scoped topics via `kafka-delete-records.sh` (e.g. `"kafka:aegis.report.generated"`). It's easily 100x faster than tearing down topics or bouncing JVM containers.
 4. **Uniform Log Highlighting**: All internal test-progress prints (in both Python and Go) are normalized to use a bold `\033[36m[TEST: ...]\033[0m` Cyan prefix via unified helpers (`tests/integration/testutils/infra.go:LogInfo` and `scripts/wipe_infra_state.py:log_info`). This makes it trivially easy to spot your test boundaries inside the noisy async app logs.
 5. **Isolated Integration Test Cluster**: To stop state corruption and port collisions from ruining your local development, all integration tests target a dedicated Kind cluster (`aegis-intg-test`) with host ports dynamically bound via `AEGIS_ENV=intg-test`. You don't manage this: invoking `make test-intg` fires up our DRY `tests/integration/testutils/ensure_test_infra.py` wrapper. It auto-provisions the cluster, murders any zombie processes hogging test ports, spins up `tilt` in the background, waits for services (including the heavy LLM) to get healthy, and initializes Kafka topics before the test runner ever executes.
 
@@ -449,7 +449,7 @@ To run tests individually while leveraging all our custom formatting and state c
 - **Run specific Go integration test**: `go run gotest.tools/gotestsum@v1.13.0 --format standard-verbose -- -count=1 -tags=integration -run TestIntegration_SinkService_FileSink ./services/sink`
 - **Run a specific agent black-box test**: `make test-agent-intg PYTEST_FLAGS="-s -k test_gpu_mock_faults_come_from_nvml_mock_ctl"`
 - **Run specific Python integration test**: `PYTHONPATH=. python3 -m pytest -s --color=yes --log-cli-level=INFO tests/integration/composer/test_composer_integration.py`
-  > **Note for Composer Tests:** The Composer integration test (`test_composer_integration.py`) generates a real postmortem using the local LLM and writes the resulting markdown file to `docs/services/composer/local/artifacts/` for manual inspection.
+  > **Note for Composer Tests:** The Composer integration test (`test_composer_integration.py`) generates a real incident report using the local LLM and writes the resulting markdown file to `docs/services/composer/local/artifacts/` for manual inspection.
 - **Restart Tilt**: If an anomaly persists (e.g. out of memory because you reduced limits), you can always restart tilt with `make tilt-infra-up`.
 - **Pre-provision Kafka Topics**: You MUST run `tests/integration/testutils/ensure_test_infra.py` (which internally runs `make init-kafka`) before directly running any integration tests locally via your IDE or raw Go/Python commands. Running the tests via the Makefile (e.g., `make test-intg`) already covers this automatically. Tests assume standard topics already exist; they only dynamically provision randomized/namespaced test topics.
 
@@ -556,7 +556,7 @@ This compiles the binary into `bin/aegis` (if it doesn't already exist) and runs
 > 
 > *Anecdote 1*: If a worker is at `DELIVERY_FAILED` due to a flaky SMTP server, you might use the default `resolve` command to manually close the incident. However, if a background Sink Worker eventually succeeds on its final backoff retry and publishes a `DELIVERED` event to Kafka, the Control Plane will attempt an illegal transition from `RESOLVED` -> `DELIVERED`. 
 >
-> *Anecdote 2*: If a worker is stuck at `POSTMORTEM_REQUESTED` and you forcefully override it to `RESOLVED` using `--force`, the Etcd state becomes `RESOLVED`. However, if the delayed AI Composer eventually finishes generating the postmortem and publishes it to Kafka, the Control Plane will attempt an illegal transition from `RESOLVED` -> `POSTMORTEM_GENERATED`.
+> *Anecdote 2*: If a worker is stuck at `REPORT_REQUESTED` and you forcefully override it to `RESOLVED` using `--force`, the Etcd state becomes `RESOLVED`. However, if the delayed AI Composer eventually finishes generating the incident report and publishes it to Kafka, the Control Plane will attempt an illegal transition from `RESOLVED` -> `REPORT_GENERATED`.
 >
 > In both cases, the valid (but now stale) Kafka event is rejected, freezing the FSM and flagging it as corrupt in the DLQ.
 
@@ -602,7 +602,7 @@ export AEGIS_FSM_DEFERRAL_TTL_SECONDS=1020
 export AEGIS_FSM_DEFERRAL_TOLERANCE_SECONDS=120
 ```
 
-- **Stuck Incident Detection**: If an active worker state remains in an intermediate stage (e.g., `DIAGNOSTICS_TRIGGERED`, `POSTMORTEM_REQUESTED`, `DELIVERY_IN_PROGRESS`) for over 15 minutes (configurable via `AEGIS_FSM_WATCHDOG_STUCK_THRESHOLD_SECONDS`), the Watchdog emits a structured warning log (`metric: "aegis_fsm_stuck_incident"`) and publishes an alert to `aegis.cp.corrupt-fsm.dlq`.
+- **Stuck Incident Detection**: If an active worker state remains in an intermediate stage (e.g., `DIAGNOSTICS_TRIGGERED`, `REPORT_REQUESTED`, `DELIVERY_IN_PROGRESS`) for over 15 minutes (configurable via `AEGIS_FSM_WATCHDOG_STUCK_THRESHOLD_SECONDS`), the Watchdog emits a structured warning log (`metric: "aegis_fsm_stuck_incident"`) and publishes an alert to `aegis.cp.corrupt-fsm.dlq`.
 
 #### Engineering Judgement: Purpose of "aegis_fsm_stuck_incident"
 The primary purpose of the `aegis_fsm_stuck_incident` metric is to proactively surface hidden pipeline failures and split-brain scenarios. A stuck incident usually indicates that a downstream asynchronous dependency (like the AI Composer, SMTP Sink, or a Kafka broker) silently dropped an event or timed out, or that a network partition caused the control-plane to lose track of the incident. Alerting on this metric gives SREs the exact `worker_id` and `error_type` needed to manually investigate the downstream systems or use `aegis-cli resolve` to unblock the state.
@@ -669,7 +669,7 @@ chain:
     wait_for_fsm_creation_timeout_ms: <int> # Optional, wait for the CP to natively detect and create the FSM state
 
   - action: kafka_produce_message
-    topic: "<string>" # e.g. "aegis.postmortem.delivery.status"
+    topic: "<string>" # e.g. "aegis.report.delivery.status"
     target_ref_id: "<string>" # Required. Targets from a previous stage_id where correlation_id was saved
     inject_incident_id: <boolean> # Optional, dynamically fetches the incident_id from Etcd and injects it into the payload
     wait_for_fsm_creation_timeout_ms: <int> # Optional, wait for the incident to be created when inject_incident_id is true

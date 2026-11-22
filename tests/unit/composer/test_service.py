@@ -4,7 +4,7 @@ import asyncio
 
 from services.composer.prompt import build_prompt
 from services.composer.service import ComposerService
-from services.composer.validator import validate_postmortem
+from services.composer.validator import validate_report
 
 
 class StubInferenceClient:
@@ -60,7 +60,7 @@ def test_prompt_includes_guidance_and_ids() -> None:
     assert "focus on remediation" in prompt
 
 
-def test_composer_generates_valid_postmortem() -> None:
+def test_composer_generates_valid_report() -> None:
     event = {
         "incident_id": "inc-1",
         "worker_id": "worker-a",
@@ -68,13 +68,13 @@ def test_composer_generates_valid_postmortem() -> None:
         "payload": {"severity": "critical", "failure_type": "gpu_overheat"},
     }
     generated = asyncio.run(ComposerService(StubInferenceClient()).compose(event))
-    assert generated.event_type == "aegis.postmortem.generated"
+    assert generated.event_type == "aegis.report.generated"
     assert generated.metadata["validation_status"] == "valid"
     assert generated.metadata["model"] == "vllm-test-model"
     assert "inc-1" in generated.markdown
 
 
-def test_generated_postmortem_event_targets_kafka_payload() -> None:
+def test_generated_report_event_targets_kafka_payload() -> None:
     event = {
         "event_id": "diag-event-1",
         "incident_id": "inc-1",
@@ -84,13 +84,13 @@ def test_generated_postmortem_event_targets_kafka_payload() -> None:
     }
     generated = asyncio.run(ComposerService(StubInferenceClient()).compose(event))
     output = generated.to_event(event, event_id="generated-event-1")
-    assert output["event_type"] == "aegis.postmortem.generated"
+    assert output["event_type"] == "aegis.report.generated"
     assert output["causation_id"] == "diag-event-1"
     assert "markdown" in output["payload"]
 
 
 def test_validator_rejects_missing_sections() -> None:
-    result = validate_postmortem("# nope\nshort", "inc-1", "worker-a")
+    result = validate_report("# nope\nshort", "inc-1", "worker-a")
     assert result.ok is False
     assert len(result.errors) > 0
 

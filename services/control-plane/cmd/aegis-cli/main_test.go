@@ -113,7 +113,7 @@ func TestRunResolve_IllegalTransitionWithoutForce(t *testing.T) {
 		WorkerID:     "worker-40",
 		ErrorType:    string(state.FailureECCBurst),
 		IncidentID:   "inc-400",
-		CurrentState: string(state.WorkerPostmortemGenerated),
+		CurrentState: string(state.WorkerReportGenerated),
 	}, "", 0, 0)
 
 	err := RunResolve(ctx, store, pub, "worker-40", string(state.FailureECCBurst), false, false, "", now)
@@ -146,7 +146,7 @@ func TestRunResolve_ForceOverride_WithState(t *testing.T) {
 		WorkerID:     "worker-60",
 		ErrorType:    string(state.FailureECCBurst),
 		IncidentID:   "inc-600",
-		CurrentState: string(state.WorkerPostmortemGenerated),
+		CurrentState: string(state.WorkerReportGenerated),
 	}, "", 0, 0)
 
 	err := RunResolve(ctx, store, pub, "worker-60", string(state.FailureECCBurst), false, true, "SUSPECTED", now)

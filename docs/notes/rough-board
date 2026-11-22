@@ -19,9 +19,9 @@ kubectl delete statefulset aegis-kafka-controller -n aegis-system && \
     kubectl delete secret -l app.kubernetes.io/name=kafka -n aegis-system && \
     kubectl delete pvc -l app.kubernetes.io/name=kafka -n aegis-system
 
-topicctl get offsets aegis.postmortem.requested --cluster-config infra/kafka/cluster.yaml
+topicctl get offsets aegis.report.requested --cluster-config infra/kafka/cluster.yaml
 
-topicctl tail aegis.postmortem.requested --cluster-config infra/kafka/cluster.yaml --offset 0
+topicctl tail aegis.report.requested --cluster-config infra/kafka/cluster.yaml --offset 0
 
 topicctl get lags aegis.diagnostics.collected test-group-15ed5e9e-f515-48a0-9515-b9f70b3febb2 --cluster-config infra/kafka/cluster.yaml
 

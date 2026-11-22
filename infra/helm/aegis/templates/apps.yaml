@@ -261,21 +261,21 @@ spec:
             - name: AEGIS_KAFKA_BOOTSTRAP_SERVERS
               value: {{ required "composer.kafkaBootstrapServers is required" .Values.composer.kafkaBootstrapServers | quote }}
             - name: AEGIS_COMPOSER_GROUP_ID
-              value: {{ .Values.composer.groupId | default "aegis-postmortem-composer" | quote }}
+              value: {{ .Values.composer.groupId | default "aegis-report-composer" | quote }}
             - name: AEGIS_COMPOSER_INPUT_TOPIC
-              value: {{ .Values.composer.inputTopic | default "aegis.postmortem.requested" | quote }}
+              value: {{ .Values.composer.inputTopic | default "aegis.report.requested" | quote }}
             - name: AEGIS_COMPOSER_OUTPUT_TOPIC
-              value: {{ .Values.composer.outputTopic | default "aegis.postmortem.generated" | quote }}
+              value: {{ .Values.composer.outputTopic | default "aegis.report.generated" | quote }}
             - name: AEGIS_LLM_BASE_URL
               value: {{ required "composer.llmBaseUrl is required when composer is enabled" .Values.composer.llmBaseUrl | quote }}
             - name: AEGIS_LLM_MODEL
               value: {{ required "composer.llmModel is required when composer is enabled" .Values.composer.llmModel | quote }}
-            - name: POSTMORTEM_LABEL_WORKER_ID
-              value: {{ tpl (.Values.composer.postmortem.labels.workerId | default "Worker ID") . | quote }}
-            - name: POSTMORTEM_LABEL_INCIDENT_ID
-              value: {{ tpl (.Values.composer.postmortem.labels.incidentId | default "Incident ID") . | quote }}
-            - name: POSTMORTEM_LABEL_EVENT_ID
-              value: {{ tpl (.Values.composer.postmortem.labels.eventId | default "Event ID") . | quote }}
+            - name: REPORT_LABEL_WORKER_ID
+              value: {{ tpl (.Values.composer.report.labels.workerId | default "Worker ID") . | quote }}
+            - name: REPORT_LABEL_INCIDENT_ID
+              value: {{ tpl (.Values.composer.report.labels.incidentId | default "Incident ID") . | quote }}
+            - name: REPORT_LABEL_EVENT_ID
+              value: {{ tpl (.Values.composer.report.labels.eventId | default "Event ID") . | quote }}
             - name: AEGIS_COMPOSER_INFERENCE_MODE
               value: {{ .Values.composer.inferenceMode | default "live" | quote }}
             - name: AEGIS_COMPOSER_SYS_ARCH_PROMPT

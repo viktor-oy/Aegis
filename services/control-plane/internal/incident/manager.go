@@ -18,7 +18,7 @@ const (
 	TopicIncidentDetected      = "aegis.incident.detected"
 	TopicDiagnosticsRequested  = "aegis.diagnostics.requested"
 	TopicDiagnosticsCollected  = "aegis.diagnostics.collected"
-	TopicPostmortemRequested   = "aegis.postmortem.requested"
+	TopicReportRequested       = "aegis.report.requested"
 	TopicCorruptFSMDLQ         = "aegis.cp.corrupt-fsm.dlq"
 	defaultIncidentLockTTL     = 10 * time.Minute
 	defaultIncidentBucketWidth = time.Minute
@@ -193,16 +193,16 @@ func (m *Manager) HandleDetection(ctx context.Context, result state.DetectionRes
 		return state.Incident{}, false, err
 	}
 
-	inc.State = state.WorkerPostmortemRequested
-	if err := executeFSMTransition(ctx, m.store, m.publisher, m.producer, "INCIDENT_MANAGER", inc.WorkerID, string(inc.FailureType), inc.IncidentID, inc.CorrelationID, state.WorkerPostmortemRequested, "", 0, 0); err != nil {
+	inc.State = state.WorkerReportRequested
+	if err := executeFSMTransition(ctx, m.store, m.publisher, m.producer, "INCIDENT_MANAGER", inc.WorkerID, string(inc.FailureType), inc.IncidentID, inc.CorrelationID, state.WorkerReportRequested, "", 0, 0); err != nil {
 		if errors.Is(err, ErrCorruptFSM) {
 			return state.Incident{}, false, nil
 		}
 		return state.Incident{}, false, err
 	}
-	if err := m.publish(ctx, TopicPostmortemRequested, "aegis.postmortem.requested", inc, fmt.Sprintf("%s:%s", result.WorkerID, result.FailureType), withGPUContext(result, true, map[string]any{
+	if err := m.publish(ctx, TopicReportRequested, "aegis.report.requested", inc, fmt.Sprintf("%s:%s", result.WorkerID, result.FailureType), withGPUContext(result, true, map[string]any{
 		"diagnostic_status": bundle.DiagnosticStatus,
-		"postmortem_format": "default",
+		"report_format":     "default",
 		"diagnostics":       bundle.Payload,
 		"reason":            reason,
 		"failure_type":      string(result.FailureType),
@@ -214,7 +214,7 @@ func (m *Manager) HandleDetection(ctx context.Context, result state.DetectionRes
 }
 
 // withGPUContext adds the node/GPU identity (what a k8s controller needs to cordon or taint) and,
-// for the events the composer reads, the GPU state and sanitized artifacts for the postmortem.
+// for the events the composer reads, the GPU state and sanitized artifacts for the incident report.
 // Artifacts stay out of incident.detected: it's the alerting event and should stay small.
 func withGPUContext(result state.DetectionResult, includeArtifacts bool, payload map[string]any) map[string]any {
 	payload["node_id"] = result.NodeID
@@ -242,9 +242,9 @@ func ValidTransition(from, to state.WorkerHealthState) bool {
 		state.WorkerResolved:             {state.WorkerSuspected},
 		state.WorkerSuspected:            {state.WorkerDiagnosticsTriggered, state.WorkerResolved},
 		state.WorkerDiagnosticsTriggered: {state.WorkerDiagnosticsCollected},
-		state.WorkerDiagnosticsCollected: {state.WorkerPostmortemRequested},
-		state.WorkerPostmortemRequested:  {state.WorkerPostmortemGenerated},
-		state.WorkerPostmortemGenerated:  {state.WorkerDeliveryInProgress},
+		state.WorkerDiagnosticsCollected: {state.WorkerReportRequested},
+		state.WorkerReportRequested:      {state.WorkerReportGenerated},
+		state.WorkerReportGenerated:      {state.WorkerDeliveryInProgress},
 		state.WorkerDeliveryInProgress:   {state.WorkerDelivered, state.WorkerDeliveryFailed},
 		state.WorkerDeliveryFailed:       {state.WorkerResolved},
 		state.WorkerDelivered:            {state.WorkerResolved},

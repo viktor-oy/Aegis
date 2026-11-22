@@ -38,7 +38,7 @@ spec:
     retention.ms: "604800000"
 ---
 meta:
-  name: aegis.postmortem.requested
+  name: aegis.report.requested
   cluster: local
   region: local
   environment: dev
@@ -51,7 +51,7 @@ spec:
     retention.ms: "1209600000"
 ---
 meta:
-  name: aegis.postmortem.generated
+  name: aegis.report.generated
   cluster: local
   region: local
   environment: dev
@@ -64,7 +64,7 @@ spec:
     retention.ms: "1209600000"
 ---
 meta:
-  name: aegis.postmortem.delivery.requested
+  name: aegis.report.delivery.requested
   cluster: local
   region: local
   environment: dev
@@ -77,7 +77,7 @@ spec:
     retention.ms: "1209600000"
 ---
 meta:
-  name: aegis.postmortem.delivery.status
+  name: aegis.report.delivery.status
   cluster: local
   region: local
   environment: dev
@@ -90,7 +90,7 @@ spec:
     retention.ms: "1209600000"
 ---
 meta:
-  name: aegis.postmortem.delivery.retry
+  name: aegis.report.delivery.retry
   cluster: local
   region: local
   environment: dev
@@ -103,7 +103,7 @@ spec:
     retention.ms: "1209600000"
 ---
 meta:
-  name: aegis.postmortem.delivery.dlq
+  name: aegis.report.delivery.dlq
   cluster: local
   region: local
   environment: dev

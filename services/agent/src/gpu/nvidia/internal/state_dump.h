@@ -13,7 +13,7 @@ class Pseudonymizer;
 
 namespace aegis::gpu::nvidia {
 
-// Throttle-reason bits worth naming in a postmortem (NVML clocks event reasons).
+// Throttle-reason bits worth naming in an incident report (NVML clocks event reasons).
 std::vector<std::string> DecodeThrottleReasons(uint64_t reasons);
 
 // GPU_STATE_DUMP for one device. No fast-moving gauges (they're in every sample), so the hash only

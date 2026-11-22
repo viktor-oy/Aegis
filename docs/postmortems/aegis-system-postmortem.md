@@ -2,11 +2,11 @@
 
 ## Project Goal
 
-Aegis was built to detect GPU/AI worker failure signals, coordinate diagnostics, generate postmortems, and deliver them to operational sinks without placing the control plane in the inference serving path.
+Aegis was built to detect GPU/AI worker failure signals, coordinate diagnostics, generate incident reports, and deliver them to operational sinks without placing the control plane in the inference serving path.
 
 ## Architecture
 
-Python Agents stream telemetry to Go Control Plane replicas. CP replicas use Redis leases to build an in-memory hash ring, acquire Redis incident locks, and publish diagnostic events to Kafka. The Python Composer calls a black-box OpenAI-compatible endpoint and publishes Markdown postmortems. Go Sink Workers fan out to File paths and Email.
+Python Agents stream telemetry to Go Control Plane replicas. CP replicas use Redis leases to build an in-memory hash ring, acquire Redis incident locks, and publish diagnostic events to Kafka. The Python Composer calls a black-box OpenAI-compatible endpoint and publishes Markdown incident reports. Go Sink Workers fan out to File paths and Email.
 
 ### Environment
 
@@ -14,7 +14,7 @@ The validation setup uses local Kubernetes with pinned infrastructure versions, 
 
 ## Failures and Bottlenecks
 
-The most interesting failure boundary is ownership churn. CP failover requires Redis TTL expiry, ring rebuild, Agent reconnect, and idempotent incident handling to converge without duplicate postmortems.
+The most interesting failure boundary is ownership churn. CP failover requires Redis TTL expiry, ring rebuild, Agent reconnect, and idempotent incident handling to converge without duplicate incident reports.
 
 Kafka backlog is expected when Composer or sinks are degraded. That backlog must be visible through lag metrics and KEDA scaling signals.
 
@@ -28,11 +28,11 @@ Agents never build the ring. They retry bootstrap URLs, accept owner hints, and 
 
 ## Degraded Diagnostics
 
-If an Agent is unreachable after the CP detects a failure, the CP emits a partial or unavailable diagnostic event using the last known telemetry window. The Composer must label the postmortem as degraded.
+If an Agent is unreachable after the CP detects a failure, the CP emits a partial or unavailable diagnostic event using the last known telemetry window. The Composer must label the incident report as degraded.
 
 ## AI Failure Behavior
 
-AI failures should not affect CP detection. Composer validation rejects malformed output and can publish a degraded postmortem with raw diagnostic context.
+AI failures should not affect CP detection. Composer validation rejects malformed output and can publish a degraded incident report with raw diagnostic context.
 
 ## Sink Failure Behavior
 

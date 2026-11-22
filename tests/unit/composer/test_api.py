@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 from services.composer.api import app
-from services.composer.service import GeneratedPostmortem
+from services.composer.service import GeneratedReport
 
 
 async def run_health_test() -> None:
@@ -21,18 +21,18 @@ def test_health_endpoint() -> None:
 
 
 async def run_compose_test() -> None:
-    mock_postmortem = GeneratedPostmortem(
-        event_type="aegis.postmortem.generated",
+    mock_report = GeneratedReport(
+        event_type="aegis.report.generated",
         incident_id="inc-api",
         worker_id="worker-api",
-        markdown="# Postmortem",
+        markdown="# Incident Report",
         metadata={"validation_status": "valid"},
         correlation_id="corr-api",
     )
 
     with patch("services.composer.api.ComposerService") as MockService:
         mock_instance = MockService.return_value
-        mock_instance.compose = AsyncMock(return_value=mock_postmortem)
+        mock_instance.compose = AsyncMock(return_value=mock_report)
 
         req = {
             "diagnostic_event": {
@@ -52,10 +52,10 @@ async def run_compose_test() -> None:
         data = response.json()
         assert data["incident_id"] == "inc-api"
         assert data["worker_id"] == "worker-api"
-        assert data["markdown"] == "# Postmortem"
+        assert data["markdown"] == "# Incident Report"
 
         mock_instance.compose.assert_called_once()
 
 
-def test_compose_postmortem_endpoint() -> None:
+def test_compose_report_endpoint() -> None:
     asyncio.run(run_compose_test())

@@ -9,7 +9,7 @@ from services.composer.llm_client import (
     build_inference_client,
 )
 from services.composer.prompt import build_prompt
-from services.composer.validator import validate_postmortem
+from services.composer.validator import validate_report
 
 
 def test_factory_defaults_to_live(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -35,7 +35,7 @@ def test_simulated_output_passes_validation_and_reads_the_prompt() -> None:
         "payload": {"failure_type": "silent_data_corruption", "reason": "diagnostic failed twice"},
     }
     md = asyncio.run(SimulatedInferenceClient().complete(build_prompt(event), "inc-9", "ns--pod"))
-    assert validate_postmortem(md, "inc-9", "ns--pod").ok
+    assert validate_report(md, "inc-9", "ns--pod").ok
     assert "silent_data_corruption" in md
     assert "diagnostic failed twice" in md
 

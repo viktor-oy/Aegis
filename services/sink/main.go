@@ -43,7 +43,7 @@ func loadConfig() Config {
 		KafkaBrokers:     strings.Split(getEnv("AEGIS_KAFKA_BROKERS", "localhost:9092"), ","),
 		KafkaGroupID:     getEnv("AEGIS_KAFKA_GROUP_ID", "aegis-sink-workers"),
 		FileSinkEnabled:  os.Getenv("AEGIS_FILE_SINK_ENABLED") == "true",
-		FileSinkDir:      getEnv("AEGIS_FILE_SINK_PATH", "/tmp/aegis-postmortems"),
+		FileSinkDir:      getEnv("AEGIS_FILE_SINK_PATH", "/tmp/aegis-reports"),
 		EmailSinkEnabled: os.Getenv("AEGIS_EMAIL_SINK_ENABLED") == "true",
 		SMTPHost:         os.Getenv("AEGIS_SMTP_HOST"),
 		SMTPPort:         os.Getenv("AEGIS_SMTP_PORT"),
@@ -153,32 +153,32 @@ func consumeKafka(ctx context.Context, reader *kafka.Reader, worker *delivery.Wo
 			continue
 		}
 
-		if envelope.EventType != "aegis.postmortem.generated" {
+		if envelope.EventType != "aegis.report.generated" {
 			slog.Warn("Ignored unexpected event type", "component", "KAFKA", "event", "UNEXPECTED_EVENT", "event_type", envelope.EventType)
 			_ = reader.CommitMessages(ctx, m)
 			continue
 		}
 
-		pm := envelope.Payload
+		report := envelope.Payload
 		// ensure payload has required fields from envelope if not set inside payload
-		if pm.IncidentID == "" {
-			pm.IncidentID = envelope.IncidentID
+		if report.IncidentID == "" {
+			report.IncidentID = envelope.IncidentID
 		}
-		if pm.WorkerID == "" {
-			pm.WorkerID = envelope.WorkerID
+		if report.WorkerID == "" {
+			report.WorkerID = envelope.WorkerID
 		}
-		if pm.CorrelationID == "" {
-			pm.CorrelationID = envelope.CorrelationID
+		if report.CorrelationID == "" {
+			report.CorrelationID = envelope.CorrelationID
 		}
 
 		for {
-			results, err := worker.Deliver(ctx, pm)
+			results, err := worker.Deliver(ctx, report)
 			if err != nil {
-				slog.Error("Error during delivery. Retrying in 5s...", "component", "SINK_DELIVERY", "event", "DELIVERY_ERR", "incident_id", pm.IncidentID, "error", err)
+				slog.Error("Error during delivery. Retrying in 5s...", "component", "SINK_DELIVERY", "event", "DELIVERY_ERR", "incident_id", report.IncidentID, "error", err)
 				time.Sleep(5 * time.Second)
 				continue
 			}
-			slog.Info("Processed generated postmortem", "component", "SINK_DELIVERY", "event", "DELIVERY_SUCCESS", "incident_id", pm.IncidentID, "results", results)
+			slog.Info("Processed generated incident report", "component", "SINK_DELIVERY", "event", "DELIVERY_SUCCESS", "incident_id", report.IncidentID, "results", results)
 			break
 		}
 
@@ -207,12 +207,12 @@ func startHTTPServer(worker *delivery.Worker) {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		var pm types.Postmortem
-		if err := json.NewDecoder(r.Body).Decode(&pm); err != nil {
+		var report types.IncidentReport
+		if err := json.NewDecoder(r.Body).Decode(&report); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		results, err := worker.Deliver(context.Background(), pm)
+		results, err := worker.Deliver(context.Background(), report)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -269,8 +269,8 @@ info:
 paths:
   /test-delivery:
     post:
-      summary: Test postmortem delivery
-      description: Delivers a test postmortem to all enabled sinks synchronously.
+      summary: Test incident report delivery
+      description: Delivers a test incident report to all enabled sinks synchronously.
       requestBody:
         required: true
         content:
@@ -290,7 +290,7 @@ paths:
                   example: "gpu-worker-1"
                 Markdown:
                   type: string
-                  example: "# Test Postmortem\nThis is a test."
+                  example: "# Test Incident Report\nThis is a test."
                 Severity:
                   type: string
                   example: "info"

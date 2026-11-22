@@ -47,32 +47,32 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// publishKafkaEvent is a DRY helper to publish a types.Postmortem event to Kafka
-func publishKafkaEvent(t *testing.T, pm types.Postmortem) {
+// publishKafkaEvent is a DRY helper to publish a types.IncidentReport event to Kafka
+func publishKafkaEvent(t *testing.T, report types.IncidentReport) {
 	t.Helper()
 	w := &segmentiokafka.Writer{
 		Addr:                   segmentiokafka.TCP(kafkaBrokers[0]),
-		Topic:                  "aegis.postmortem.generated",
+		Topic:                  "aegis.report.generated",
 		AllowAutoTopicCreation: false,
 	}
 	defer w.Close()
-	testutils.LogInfo(t, "📤 Publishing mock Postmortem event to Kafka (Incident: %s, Worker: %s)...", pm.IncidentID, pm.WorkerID)
+	testutils.LogInfo(t, "📤 Publishing mock incident report event to Kafka (Incident: %s, Worker: %s)...", report.IncidentID, report.WorkerID)
 
 	env := types.Envelope{
-		EventID:       fmt.Sprintf("evt-%s", pm.IncidentID),
-		EventType:     "aegis.postmortem.generated",
-		IncidentID:    pm.IncidentID,
-		WorkerID:      pm.WorkerID,
-		CorrelationID: fmt.Sprintf("corr-%s", pm.IncidentID),
+		EventID:       fmt.Sprintf("evt-%s", report.IncidentID),
+		EventType:     "aegis.report.generated",
+		IncidentID:    report.IncidentID,
+		WorkerID:      report.WorkerID,
+		CorrelationID: fmt.Sprintf("corr-%s", report.IncidentID),
 		Timestamp:     time.Now().Format(time.RFC3339Nano),
-		Payload: types.Postmortem{
-			IncidentID:    pm.IncidentID,
-			WorkerID:      pm.WorkerID,
-			Markdown:      pm.Markdown,
-			Severity:      pm.Severity,
-			GeneratedAt:   pm.GeneratedAt,
-			CorrelationID: pm.CorrelationID,
-			Metadata:      pm.Metadata,
+		Payload: types.IncidentReport{
+			IncidentID:    report.IncidentID,
+			WorkerID:      report.WorkerID,
+			Markdown:      report.Markdown,
+			Severity:      report.Severity,
+			GeneratedAt:   report.GeneratedAt,
+			CorrelationID: report.CorrelationID,
+			Metadata:      report.Metadata,
 		},
 	}
 
@@ -81,12 +81,12 @@ func publishKafkaEvent(t *testing.T, pm types.Postmortem) {
 	for i := 0; i < 5; i++ {
 		writeCtx, cancelWrite := context.WithTimeout(context.Background(), 10*time.Second)
 		err = w.WriteMessages(writeCtx, segmentiokafka.Message{
-			Key:   []byte(pm.WorkerID),
+			Key:   []byte(report.WorkerID),
 			Value: body,
 		})
 		cancelWrite()
 		if err == nil {
-			testutils.LogInfo(t, "✅ Successfully published mock Postmortem event to Kafka")
+			testutils.LogInfo(t, "✅ Successfully published mock incident report event to Kafka")
 			break
 		}
 		time.Sleep(1 * time.Second)
@@ -131,15 +131,15 @@ func TestIntegration_SinkService_FileSink(t *testing.T) {
 	// Wait for the HTTP server to be ready
 	time.Sleep(3 * time.Second)
 
-	pm := types.Postmortem{
+	report := types.IncidentReport{
 		IncidentID: "integ-test-incident-kafka-" + time.Now().Format("150405.000000"),
 		WorkerID:   "integ-gpu-worker-1",
-		Markdown:   "# Kafka Integration Test Postmortem",
+		Markdown:   "# Kafka Integration Test Incident Report",
 		Severity:   "high",
 	}
 
 	// We test via Kafka by publishing an event
-	publishKafkaEvent(t, pm)
+	publishKafkaEvent(t, report)
 
 	testutils.LogInfo(t, "🔍 Waiting and verifying file sink creation in %s...", docsDir)
 
@@ -148,12 +148,12 @@ func TestIntegration_SinkService_FileSink(t *testing.T) {
 	for i := 0; i < 200; i++ {
 		entries, _ := os.ReadDir(docsDir)
 		for _, entry := range entries {
-			if strings.Contains(entry.Name(), pm.IncidentID) {
+			if strings.Contains(entry.Name(), report.IncidentID) {
 				found = true
 				content, _ := os.ReadFile(filepath.Join(docsDir, entry.Name()))
-				if strings.Contains(string(content), pm.Markdown) {
+				if strings.Contains(string(content), report.Markdown) {
 					found = true
-					t.Logf("Found postmortem file via Kafka: %s", entry.Name())
+					t.Logf("Found incident report file via Kafka: %s", entry.Name())
 					break
 				}
 				// The file exists but might not be fully written yet. We'll check again in the next loop iteration.
@@ -166,13 +166,13 @@ func TestIntegration_SinkService_FileSink(t *testing.T) {
 	}
 
 	if !found {
-		t.Errorf("Expected to find file containing %s, but found none in %s\nService Output:\n%s", pm.IncidentID, docsDir, outBuf.String())
+		t.Errorf("Expected to find file containing %s, but found none in %s\nService Output:\n%s", report.IncidentID, docsDir, outBuf.String())
 	}
 }
 
 func TestIntegration_SinkService_EmailSink(t *testing.T) {
 
-	pm := types.Postmortem{
+	report := types.IncidentReport{
 		IncidentID: "email-integ-123",
 		WorkerID:   "gpu-01",
 		Severity:   "high",
@@ -212,7 +212,7 @@ func TestIntegration_SinkService_EmailSink(t *testing.T) {
 	testutils.LogInfo(t, "🔍 Waiting and verifying email sink delivery via Mailpit...")
 
 	// Publish message to Kafka to trigger email
-	publishKafkaEvent(t, pm)
+	publishKafkaEvent(t, report)
 
 	// Wait for processing to complete and query Mailpit
 	var found bool
@@ -230,7 +230,7 @@ func TestIntegration_SinkService_EmailSink(t *testing.T) {
 			resp.Body.Close()
 
 			for _, msg := range result.Messages {
-				if strings.Contains(msg.Subject, pm.IncidentID) {
+				if strings.Contains(msg.Subject, report.IncidentID) {
 					// We found the email, let's verify the body
 					msgResp, err := http.Get("http://127.0.0.1:38026/api/v1/message/" + msg.ID)
 					if err == nil && msgResp.StatusCode == 200 {
@@ -241,7 +241,7 @@ func TestIntegration_SinkService_EmailSink(t *testing.T) {
 						msgResp.Body.Close()
 
 						normalizedCapturedMsg := strings.ReplaceAll(msgDetail.Text, "\r\n", "\n")
-						if strings.Contains(normalizedCapturedMsg, pm.Markdown) {
+						if strings.Contains(normalizedCapturedMsg, report.Markdown) {
 							found = true
 							break
 						}
@@ -295,14 +295,14 @@ func TestIntegration_SinkService_HTTP(t *testing.T) {
 	testutils.LogInfo(t, "🔍 Waiting and verifying HTTP sink delivery to mock server...")
 
 	// We test via HTTP test-delivery endpoint
-	pm := types.Postmortem{
+	report := types.IncidentReport{
 		IncidentID: "integ-test-incident-http-" + time.Now().Format("150405.000000"),
 		WorkerID:   "integ-gpu-worker-1",
-		Markdown:   "# HTTP Integration Test types.Postmortem",
+		Markdown:   "# HTTP Integration Test types.IncidentReport",
 		Severity:   "high",
 	}
 
-	body, _ := json.Marshal(pm)
+	body, _ := json.Marshal(report)
 	resp, err := http.Post("http://localhost:8082/test-delivery", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatalf("Failed to call test-delivery endpoint: %v\nService Output:\n%s", err, outBuf.String())

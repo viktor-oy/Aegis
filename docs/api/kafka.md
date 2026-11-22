@@ -122,25 +122,25 @@ diagnostic bundle whether complete or unavailable.
 ```
 
 `diagnostics` is the `TriggerDiagnostics` bundle; until that RPC is implemented it is the CP's
-`partial` placeholder. The GPU state the postmortem needs arrives in `artifacts`, which the CP
+`partial` placeholder. The GPU state the incident report needs arrives in `artifacts`, which the CP
 caches per worker from telemetry (latest artifact of each kind and GPU). An incident about one GPU
 gets that GPU's artifacts plus the worker-level ones (`XID_LOG`, `STACKTRACE`, no `gpu_uuid`); one
 without a GPU (`missed_heartbeat`) gets all of them.
 
 ---
 
-### aegis.postmortem.requested
+### aegis.report.requested
 
 **Published by**: Go Control Plane  
 **Partitions**: 12 | **Retention**: 14 days
 
 Emitted after diagnostics are collected. Triggers the Python Composer to
-generate a Markdown postmortem.
+generate a Markdown incident report.
 
 **Payload**: the same fields as `aegis.diagnostics.collected`, plus:
 ```json
 {
-  "postmortem_format": "default"
+  "report_format": "default"
 }
 ```
 
@@ -149,13 +149,13 @@ before the Composer picks up the event.
 
 ---
 
-### aegis.postmortem.generated
+### aegis.report.generated
 
 **Published by**: Python Composer  
 **Partitions**: 12 | **Retention**: 14 days
 
 Emitted after the Composer validates and publishes the AI-generated Markdown
-postmortem. The Markdown ends with `## Appendix: Diagnostic Artifacts`, holding the exact
+incident report. The Markdown ends with `## Appendix: Diagnostic Artifacts`, holding the exact
 sanitized artifact content; `payload.metadata` also carries `artifacts_appended`,
 `artifact_echo_removed` (copies the model wrote itself and the Composer removed) and
 `redactions` (`{"prompt": n, "appendix": n}` hits of the pre-LLM redaction guard).
@@ -163,7 +163,7 @@ sanitized artifact content; `payload.metadata` also carries `artifacts_appended`
 **Payload**:
 ```json
 {
-  "postmortem_markdown": "<full Markdown string>",
+  "report_markdown": "<full Markdown string>",
   "model_used":          "<endpoint identifier>",
   "generated_at":        "<RFC3339-UTC>",
   "validation_passed":   true
@@ -172,7 +172,7 @@ sanitized artifact content; `payload.metadata` also carries `artifacts_appended`
 
 ---
 
-### aegis.postmortem.delivery.requested
+### aegis.report.delivery.requested
 
 **Published by**: Python Composer  
 **Partitions**: 12 | **Retention**: 14 days
@@ -183,7 +183,7 @@ Dispatches delivery work to Go Sink Workers for Slack, File, and Email.
 
 ```json
 {
-  "postmortem": "# Incident...",
+  "report": "# Incident...",
   "targets": ["file", "email"],
   "format": "markdown"
 }
@@ -191,7 +191,7 @@ Dispatches delivery work to Go Sink Workers for Slack, File, and Email.
 
 ---
 
-### 7. aegis.postmortem.delivery.status
+### 7. aegis.report.delivery.status
 
 Emitted by Sink Workers when a delivery attempt succeeds or fails.
 
@@ -208,7 +208,7 @@ Emitted by Sink Workers when a delivery attempt succeeds or fails.
 
 ---
 
-### aegis.postmortem.delivery.retry
+### aegis.report.delivery.retry
 
 **Published by**: Go Sink Workers  
 **Partitions**: 6 | **Retention**: 14 days
@@ -218,7 +218,7 @@ apply exponential backoff before re-publishing to `delivery.requested`.
 
 ---
 
-### aegis.postmortem.delivery.dlq
+### aegis.report.delivery.dlq
 
 **Published by**: Go Sink Workers  
 **Partitions**: 3 | **Retention**: 30 days
@@ -230,11 +230,11 @@ Operations teams monitor this topic to manually replay or escalate.
 
 ## S3/MinIO Object Layout
 
-Postmortems stored by the S3 Sink Worker follow this key scheme:
+Incident reports stored by the S3 Sink Worker follow this key scheme:
 
 ```
-postmortems/{worker_id}/{incident_id}/postmortem.md
-postmortems/{worker_id}/{incident_id}/metadata.json
+reports/{worker_id}/{incident_id}/report.md
+reports/{worker_id}/{incident_id}/metadata.json
 ```
 
 Delivery is idempotent by `incident_id`. Re-uploading the same key is safe

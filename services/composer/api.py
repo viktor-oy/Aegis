@@ -27,7 +27,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 
 app = FastAPI(
     title="Aegis Composer",
-    description="Postmortem Composer Service for Aegis GPU/AI infrastructure.",
+    description="Incident Report Composer Service for Aegis GPU/AI infrastructure.",
     version="1.0.0",
     lifespan=lifespan,
 )
@@ -73,7 +73,7 @@ def health() -> dict[str, str]:
 
 
 @app.post("/compose", response_model=ComposeResponse)
-async def compose_postmortem(req: ComposeRequest) -> ComposeResponse:
+async def compose_report(req: ComposeRequest) -> ComposeResponse:
     logger.info(
         "Received synchronous compose request",
         extra={

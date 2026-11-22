@@ -91,7 +91,7 @@ func TestHandleDetectionPublishesDegradedDiagnostics(t *testing.T) {
 	if err != nil || !opened {
 		t.Fatalf("expected opened incident, opened=%v err=%v", opened, err)
 	}
-	if inc.State != state.WorkerPostmortemRequested {
+	if inc.State != state.WorkerReportRequested {
 		t.Fatalf("unexpected final state %s", inc.State)
 	}
 	if got := len(pub.Events()); got != 4 {
@@ -118,7 +118,7 @@ func TestHandleDetectionWithSuccessfulDiagnostics(t *testing.T) {
 	if err != nil || !opened {
 		t.Fatalf("expected opened incident, opened=%v err=%v", opened, err)
 	}
-	if inc.State != state.WorkerPostmortemRequested {
+	if inc.State != state.WorkerReportRequested {
 		t.Fatalf("unexpected final state %s", inc.State)
 	}
 
@@ -132,7 +132,7 @@ func TestHandleDetectionWithSuccessfulDiagnostics(t *testing.T) {
 		TopicIncidentDetected,
 		TopicDiagnosticsRequested,
 		TopicDiagnosticsCollected,
-		TopicPostmortemRequested,
+		TopicReportRequested,
 	}
 	for i, expected := range expectedTopics {
 		if events[i].Topic != expected {
@@ -161,9 +161,9 @@ func TestValidTransitionMatrix(t *testing.T) {
 		{state.WorkerSuspected, state.WorkerDiagnosticsTriggered, true},
 		{state.WorkerSuspected, state.WorkerResolved, true},
 		{state.WorkerDiagnosticsTriggered, state.WorkerDiagnosticsCollected, true},
-		{state.WorkerDiagnosticsCollected, state.WorkerPostmortemRequested, true},
-		{state.WorkerPostmortemRequested, state.WorkerPostmortemGenerated, true},
-		{state.WorkerPostmortemGenerated, state.WorkerDeliveryInProgress, true},
+		{state.WorkerDiagnosticsCollected, state.WorkerReportRequested, true},
+		{state.WorkerReportRequested, state.WorkerReportGenerated, true},
+		{state.WorkerReportGenerated, state.WorkerDeliveryInProgress, true},
 		{state.WorkerDeliveryInProgress, state.WorkerDelivered, true},
 		{state.WorkerDeliveryInProgress, state.WorkerDeliveryFailed, true},
 		{state.WorkerDelivered, state.WorkerResolved, true},

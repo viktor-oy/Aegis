@@ -29,7 +29,7 @@ cluster:
           AEGIS_FSM_DEFERRAL_TOLERANCE_SECONDS: "6"
 chain:
   - action: "print"
-    message: "Scaling down aegis-composer to pause postmortem generation..."
+    message: "Scaling down aegis-composer to pause incident report generation..."
 
   - action: "print"
     message: "By scaling composer to zero, we know the FSM state will pause at DIAGNOSTICS_COLLECTED. This will deterministically make our next step of publishing a forged 'delivered' message cause an FSM corruption, because it is not an event composer will publish hence an unexpected state jump!"
@@ -63,7 +63,7 @@ chain:
     message: "Forging delivery success message to trick CP into advancing the FSM to DELIVERED while Composer hasnt started processing which creates an illegal state transition..."
 
   - action: "kafka_produce_message"
-    topic: "aegis.postmortem.delivery.status"
+    topic: "aegis.report.delivery.status"
     target_ref_id: "latency_fault_1"
     inject_incident_id: true
     error_type: "latency_spike"
@@ -72,9 +72,9 @@ chain:
 
   # wait is needed so that scenario observer wont progress the scenario too early before corruption actually happens
 
-  # Aegis considers "aegis.postmortem.delivery.status"(forged to cause an FSM corruption) event as probably an out of order event because due to aegis services pipeline structure, 
-  # the FSM expects "aegis.postmortem.generated" before "aegis.postmortem.delivery.status" but due to distributed system 
-  # jitter "aegis.postmortem.delivery.status" could arrive first.
+  # Aegis considers "aegis.report.delivery.status"(forged to cause an FSM corruption) event as probably an out of order event because due to aegis services pipeline structure, 
+  # the FSM expects "aegis.report.generated" before "aegis.report.delivery.status" but due to distributed system 
+  # jitter "aegis.report.delivery.status" could arrive first.
   # This makes the CP defer the delivery event processing, choosing patience to avoid an unnecessary illegal state transition which causes FSM corruption. 
   # We must wait longer than AEGIS_FSM_DEFERRAL_TTL_SECONDS (specified above) to allow the deferral 
   # to expire so the Watchdog neutralizes it and marks the FSM as corrupt, BEFORE Composer is scaled back up.
@@ -85,7 +85,7 @@ chain:
 
   # NOTE: If the Control Plane restarts (e.g. due to file changes via Tilt) during the above wait, 
   # this scenario might fail to demonstrate corruption. The CP would come back online, read the 
-  # forged message and Composer's postmortem generated event concurrently, and FSM could progress naturally because the composer event wins the concurrency race.
+  # forged message and Composer's report generated event concurrently, and FSM could progress naturally because the composer event wins the concurrency race.
   - action: "pause"
     color: "green"
     message: "Check Tilt UI! You should see a new FSM started, progresses through to event deferral and then eventually a watchdog FSM corruption(CORRUPT_FSM) alert log."

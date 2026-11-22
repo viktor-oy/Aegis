@@ -399,6 +399,6 @@ func TestDetectionPayloadCarriesGPUContextAndArtifacts(t *testing.T) {
 		t.Fatal("incident.detected should stay small (no artifacts)")
 	}
 	if arts, _ := requested["artifacts"].([]state.Artifact); len(arts) != 1 || arts[0].Kind != "XID_LOG" {
-		t.Fatalf("postmortem.requested must carry the artifacts: %#v", requested["artifacts"])
+		t.Fatalf("report.requested must carry the artifacts: %#v", requested["artifacts"])
 	}
 }

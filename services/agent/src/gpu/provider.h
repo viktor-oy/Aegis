@@ -49,7 +49,7 @@ class GpuProvider {
   virtual absl::Status Init() = 0;
   [[nodiscard]] virtual const SystemInfo& system() const = 0;
   virtual absl::StatusOr<Sample> Collect() = 0;
-  // slow-moving state for the postmortem, unsanitized (the store scrubs)
+  // slow-moving state for the incident report, unsanitized (the store scrubs)
   virtual std::vector<RawArtifact> CaptureArtifacts() = 0;
   virtual SdcProbe& sdc() = 0;
 };

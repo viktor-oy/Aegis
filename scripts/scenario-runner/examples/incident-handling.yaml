@@ -66,7 +66,7 @@ chain:
     
   - action: "pause"
     color: "green"
-    message: "FSM has successfully reached DELIVERED state! Please check the mock email server to confirm the postmortem was delivered, then press Enter to run the AEGIS-CLI and resolve the incident."
+    message: "FSM has successfully reached DELIVERED state! Please check the mock email server to confirm the incident report was delivered, then press Enter to run the AEGIS-CLI and resolve the incident."
     
   - action: "aegis-cli"
     target_ref_id: "fault-stage-1"

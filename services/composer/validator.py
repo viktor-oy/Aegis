@@ -11,10 +11,10 @@ class ValidationResult:
     errors: list[str]
 
 
-def validate_postmortem(markdown: str, incident_id: str, worker_id: str) -> ValidationResult:
+def validate_report(markdown: str, incident_id: str, worker_id: str) -> ValidationResult:
     errors: list[str] = []
     if len(markdown.strip()) < 120:
-        errors.append("postmortem is too short")
+        errors.append("incident report is too short")
     for section in REQUIRED_SECTIONS:
         if section == "Title":
             if not markdown.lstrip().startswith("# "):

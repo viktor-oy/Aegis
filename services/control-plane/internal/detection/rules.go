@@ -98,7 +98,7 @@ func (w *Window) Artifacts() []state.Artifact {
 }
 
 // ArtifactsFor is what an incident on `gpu` gets: that GPU's artifacts plus the worker-level ones
-// (XID log, stack trace). The other GPUs' state dumps are noise in a per-GPU postmortem. A nil gpu
+// (XID log, stack trace). The other GPUs' state dumps are noise in a per-GPU incident report. A nil gpu
 // (missed heartbeat, legacy scalar rules) gets everything: the whole node is the subject then.
 func (w *Window) ArtifactsFor(gpu *state.GPURef) []state.Artifact {
 	all := w.Artifacts()

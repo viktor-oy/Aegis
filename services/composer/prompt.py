@@ -34,8 +34,8 @@ def build_prompt(
     guidance = guidance or {}
     sections = "\n".join(f"- {section}" for section in REQUIRED_SECTIONS)
     return (
-        "Write an incident postmortem for Aegis.\n"
-        "This is an initial, pre-fix postmortem. The issue has just emerged and is NOT yet "
+        "Write an incident report for Aegis.\n"
+        "This is an initial, pre-fix incident report. The issue has just emerged and is NOT yet "
         "resolved. Focus on immediate diagnosis.\n\n"
         "### Context Data\n"
         f"{label_event_id}: {event_id}\n"

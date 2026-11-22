@@ -80,7 +80,7 @@ absl::StatusOr<std::unique_ptr<Agent>> Agent::Create(AgentConfig config) {
       s.config.sdc, s.provider->sdc(), *s.sanitizer, s.clock, sdc_beat,
       [&s](const gpu::SdcRunResult& r) {
         if (r.verdict == gpu::SdcVerdict::kPass) return;
-        // anything but a clean pass gets a report in the postmortem
+        // anything but a clean pass ends up in the incident report
         const Json report = {{"gpu_uuid", r.gpu_uuid},
                              {"test", r.test},
                              {"run_id", r.run_id},

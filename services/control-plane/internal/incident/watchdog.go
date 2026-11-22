@@ -196,7 +196,7 @@ func (w *Watchdog) InspectOnce(ctx context.Context, now time.Time) (int, int, er
 			"error_type", d.ErrorType,
 		)
 
-		errMsg := fmt.Sprintf("FSM Corruption: deferred %s event expired without receiving prerequisite %s", state.WorkerDelivered, state.WorkerPostmortemGenerated)
+		errMsg := fmt.Sprintf("FSM Corruption: deferred %s event expired without receiving prerequisite %s", state.WorkerDelivered, state.WorkerReportGenerated)
 
 		var inc state.Incident
 		inc.WorkerID = d.WorkerID

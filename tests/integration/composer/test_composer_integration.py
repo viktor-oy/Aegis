@@ -21,13 +21,13 @@ from tests.integration.testutils import wipe_infra_state
 async def compose_via_kafka(
     service: ComposerService, event: dict[str, object], timeout: float
 ) -> dict[str, object]:
-    """Runs the composer's Kafka app, publishes `event` to postmortem.requested and returns the
-    postmortem.generated event that answers it."""
+    """Runs the composer's Kafka app, publishes `event` to report.requested and returns the
+    report.generated event that answers it."""
     config = KafkaComposerConfig(
         bootstrap_servers="localhost:39093",
         group_id=f"test-group-{uuid4()}",
-        input_topic="aegis.postmortem.requested",
-        output_topic="aegis.postmortem.generated",
+        input_topic="aegis.report.requested",
+        output_topic="aegis.report.generated",
         auto_offset_reset="latest",
     )
     app = KafkaComposerApp(config, service)
@@ -58,7 +58,7 @@ async def compose_via_kafka(
                     output_event = json.loads(msg.value.decode("utf-8"))
                     if output_event.get("incident_id") == event["incident_id"]:
                         return output_event
-                raise AssertionError("consumer stopped before the postmortem arrived")
+                raise AssertionError("consumer stopped before the incident report arrived")
 
             return await asyncio.wait_for(wait_for_message(), timeout=timeout)
         finally:
@@ -95,7 +95,7 @@ async def run_test() -> None:
     }
 
     output_event = await compose_via_kafka(service, diagnostic_event, timeout=180.0)
-    assert output_event["event_type"] == "aegis.postmortem.generated"
+    assert output_event["event_type"] == "aegis.report.generated"
     markdown_content = output_event["payload"]["markdown"]
     # Use lower case aegis-system--test-worker since LLMs might lowercase it
     assert "aegis-system--test-worker" in markdown_content.lower()
@@ -112,7 +112,7 @@ async def run_test() -> None:
     artifact_dir.mkdir(parents=True, exist_ok=True)
     artifact_path = artifact_dir / f"{incident_id}.md"
     artifact_path.write_text(markdown_content, encoding="utf-8")
-    print(f"\nWritten generated postmortem to: {artifact_path}\n")
+    print(f"\nWritten generated incident report to: {artifact_path}\n")
 
     assert diagnostic_event["event_id"] in markdown_content, "Model dropped event_id"
     assert diagnostic_event["incident_id"] in markdown_content, "Model dropped incident_id"
@@ -121,7 +121,7 @@ async def run_test() -> None:
 
 @pytest.mark.integration
 def test_composer_kafka_workflow() -> None:
-    wipe_infra_state("kafka:aegis.postmortem.requested,aegis.postmortem.generated")
+    wipe_infra_state("kafka:aegis.report.requested,aegis.report.generated")
     asyncio.run(run_test())
 
 
@@ -179,7 +179,7 @@ async def run_simulated_test() -> None:
     }
 
     out = await compose_via_kafka(service, event, timeout=30.0)
-    assert out["event_type"] == "aegis.postmortem.generated"
+    assert out["event_type"] == "aegis.report.generated"
     assert out["correlation_id"] == correlation_id
     markdown = out["payload"]["markdown"]
     metadata = out["payload"]["metadata"]
@@ -209,5 +209,5 @@ def test_composer_kafka_workflow_simulated_inference(monkeypatch: pytest.MonkeyP
     # the artifacts", which is the case the echo stripping exists for.
     monkeypatch.setenv("AEGIS_COMPOSER_INFERENCE_MODE", "simulated")
     monkeypatch.setenv("AEGIS_COMPOSER_SIM_FAILURE", "echo_artifacts")
-    wipe_infra_state("kafka:aegis.postmortem.requested,aegis.postmortem.generated")
+    wipe_infra_state("kafka:aegis.report.requested,aegis.report.generated")
     asyncio.run(run_simulated_test())
