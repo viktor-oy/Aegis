@@ -1,13 +1,15 @@
 # Aegis Kafka Event Reference
 
-All Kafka events use a common JSON envelope. Topics are defined in
+All Kafka events use a common JSON envelope, except the sink's delivery results (see
+`aegis.report.delivery.status`). Topics are defined in
 [`infra/kafka/topics.yaml`](../../infra/kafka/topics.yaml).
 
 ---
 
 ## Common Envelope Schema
 
-Every event published to any Aegis Kafka topic uses this envelope:
+Every event published to an Aegis Kafka topic uses this envelope, except the delivery results
+on `aegis.report.delivery.status` and `aegis.report.delivery.dlq`:
 
 ```json
 {
@@ -154,67 +156,76 @@ before the Composer picks up the event.
 **Published by**: Python Composer  
 **Partitions**: 12 | **Retention**: 14 days
 
-Emitted after the Composer validates and publishes the AI-generated Markdown
-incident report. The Markdown ends with `## Appendix: Diagnostic Artifacts`, holding the exact
-sanitized artifact content; `payload.metadata` also carries `artifacts_appended`,
-`artifact_echo_removed` (copies the model wrote itself and the Composer removed) and
-`redactions` (`{"prompt": n, "appendix": n}` hits of the pre-LLM redaction guard).
+Emitted once the Composer has the AI-generated Markdown incident report. It is published even
+when validation fails: the Composer then appends an `### Auto-Recovered Metadata` section with
+the IDs and sets `validation_status` to `invalid`. When the event carried artifacts, the Markdown
+ends with `## Appendix: Diagnostic Artifacts`, holding the exact sanitized artifact content.
 
 **Payload**:
 ```json
 {
-  "report_markdown": "<full Markdown string>",
-  "model_used":          "<endpoint identifier>",
-  "generated_at":        "<RFC3339-UTC>",
-  "validation_passed":   true
+  "markdown": "<full Markdown string>",
+  "metadata": {
+    "model":                 "<model name>",
+    "prompt_version":        "aegis-report-v3",
+    "generated_at":          "<ISO-8601-UTC>",
+    "validation_status":     "valid | invalid",
+    "validation_errors":     ["<string>"],
+    "artifacts_appended":    2,
+    "artifact_echo_removed": 0,
+    "redactions":            { "prompt": 0, "appendix": 0 }
+  }
 }
 ```
+
+`artifact_echo_removed` counts copies of artifacts the model wrote itself and the Composer
+removed; `redactions` counts hits of the pre-LLM redaction guard. The sink fills the report's
+`incident_id`, `worker_id` and `correlation_id` from the envelope.
 
 ---
 
 ### aegis.report.delivery.requested
 
-**Published by**: Python Composer  
 **Partitions**: 12 | **Retention**: 14 days
 
-Dispatches delivery work to Go Sink Workers for Slack, File, and Email.
-
-**Payload:**
-
-```json
-{
-  "report": "# Incident...",
-  "targets": ["file", "email"],
-  "format": "markdown"
-}
-```
+Reserved: the topic exists, but nothing publishes or consumes it yet. The sink consumes
+`aegis.report.generated` directly.
 
 ---
 
-### 7. aegis.report.delivery.status
+### aegis.report.delivery.status
 
-Emitted by Sink Workers when a delivery attempt succeeds or fails.
+**Published by**: Go Sink Workers  
+**Partitions**: 12 | **Retention**: 14 days
 
-**Payload:**
+Emitted when at least one sink (File, Email) delivered the report. Unlike the other topics,
+this is the bare delivery result, not the common envelope.
+
+**Payload** (whole message):
 
 ```json
 {
-  "target":       "file | email",
-  "status":       "SUCCESS | RETRY | DLQ",
-  "reference":    "<File path | Email ID>",
-  "error":        "<error string or null>"
+  "incident_id":    "<string>",
+  "sink":           "aggregated",
+  "status":         "delivered",
+  "attempts":       1,
+  "correlation_id": "<string>",
+  "completed_at":   "<RFC3339-UTC>"
 }
 ```
+
+The Control Plane moves the FSM to `DELIVERED` on `status: "delivered"`. A `DELIVERED` that
+arrives before `REPORT_GENERATED` is deferred (see "Out-of-Order Kafka Event Deferral" in the
+README).
 
 ---
 
 ### aegis.report.delivery.retry
 
-**Published by**: Go Sink Workers  
 **Partitions**: 6 | **Retention**: 14 days
 
-Emitted when a delivery attempt fails and a retry is scheduled. Consumers
-apply exponential backoff before re-publishing to `delivery.requested`.
+Reserved: nothing publishes to it yet. The sink retries each sink in-process (3 attempts)
+before giving up.
 
 ---
 
@@ -223,22 +234,9 @@ apply exponential backoff before re-publishing to `delivery.requested`.
 **Published by**: Go Sink Workers  
 **Partitions**: 3 | **Retention**: 30 days
 
-Final resting place for events that exhausted all retry attempts.
-Operations teams monitor this topic to manually replay or escalate.
-
----
-
-## S3/MinIO Object Layout
-
-Incident reports stored by the S3 Sink Worker follow this key scheme:
-
-```
-reports/{worker_id}/{incident_id}/report.md
-reports/{worker_id}/{incident_id}/metadata.json
-```
-
-Delivery is idempotent by `incident_id`. Re-uploading the same key is safe
-(object overwrite) and is the intended retry behaviour.
+Emitted when every sink failed after its attempts. Same bare result as `delivery.status`, with
+`status: "dlq"` and the last sink's `error`. The Control Plane moves the FSM to
+`DELIVERY_FAILED`.
 
 ---
 

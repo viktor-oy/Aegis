@@ -227,7 +227,7 @@ Composer embeds its default system architecture and formatting prompts from the 
 - `AEGIS_COMPOSER_SYS_ARCH_PROMPT`: Overrides the system architecture context.
 - `AEGIS_COMPOSER_FORMAT_PROMPT`: Overrides the LLM formatting guidelines.
 
-Alternatively, you can volume mount your custom markdown files directly into the `/workspace/services/composer/prompts/` directory (e.g., overriding `report-format.md` or `system-architecture.md`) to replace the default prompts without using environment variables.
+Alternatively, you can volume mount your custom markdown files directly into the `/workspace/services/composer/prompts/` directory (e.g., overriding `report-format.md` or `sys-arch.md`) to replace the default prompts without using environment variables.
 
 - `aegis-sink`: The Go Kafka consumer that handles the final delivery of incident reports to File systems and Email.
   - **Email Sink Config**: `AEGIS_EMAIL_SINK_ENABLED`, `AEGIS_SMTP_HOST`, `AEGIS_SMTP_PORT`, `AEGIS_SMTP_USER`, `AEGIS_SMTP_PASS`, `AEGIS_SMTP_TO`, `AEGIS_SMTP_FROM`.
