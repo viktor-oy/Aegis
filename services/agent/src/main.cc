@@ -38,6 +38,7 @@ int main(int argc, char** argv) {
   sigaddset(&signals, SIGINT);
   pthread_sigmask(SIG_BLOCK, &signals, nullptr);
 
+  aegis::log::Configure(aegis::LogOptionsFromEnv(env));
   auto config = aegis::AgentConfig::FromEnv(env);
   if (!config.ok()) {
     aegis::log::Error("CONFIG", "INVALID_CONFIG", config.status().message());

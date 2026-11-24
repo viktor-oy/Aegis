@@ -9,6 +9,7 @@
 #include "absl/time/time.h"
 #include "config/env.h"
 #include "identity/identity.h"
+#include "log/log.h"
 
 namespace aegis {
 
@@ -55,5 +56,8 @@ struct AgentConfig {
 
   static absl::StatusOr<AgentConfig> FromEnv(const Env& env);
 };
+
+// never fails, so config errors are logged in the configured format too
+log::Options LogOptionsFromEnv(const Env& env);
 
 }  // namespace aegis

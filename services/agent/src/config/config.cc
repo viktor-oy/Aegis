@@ -74,6 +74,13 @@ std::string_view DataSourceName(DataSource source) {
   return "SYNTHETIC";
 }
 
+log::Options LogOptionsFromEnv(const Env& env) {
+  // the raw worker ID: still worth printing when it fails validation
+  return {.json = absl::AsciiStrToLower(Trimmed(env.Get("LOG_FORMAT"))) == "json",
+          .debug = absl::AsciiStrToLower(Trimmed(env.Get("AEGIS_DEBUG"))) == "true",
+          .instance_id = Trimmed(env.Get("AEGIS_WORKER_ID"))};
+}
+
 absl::StatusOr<AgentConfig> AgentConfig::FromEnv(const Env& env) {
   AgentConfig c;
 
@@ -162,8 +169,9 @@ absl::StatusOr<AgentConfig> AgentConfig::FromEnv(const Env& env) {
   c.sdc.idle_window = *idle_window;
 
   c.redaction_key = env.Get("AEGIS_REDACTION_KEY").value_or("");
-  c.log_json = absl::AsciiStrToLower(Trimmed(env.Get("LOG_FORMAT"))) == "json";
-  c.debug = absl::AsciiStrToLower(Trimmed(env.Get("AEGIS_DEBUG"))) == "true";
+  const log::Options logging = LogOptionsFromEnv(env);
+  c.log_json = logging.json;
+  c.debug = logging.debug;
   return c;
 }
 

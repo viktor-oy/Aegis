@@ -105,5 +105,17 @@ TEST(AgentConfig, GpuTypeHintIsNormalized) {
   EXPECT_FALSE(c->gpu_type.empty());
 }
 
+TEST(AgentConfig, LogOptionsSurviveAnInvalidConfig) {
+  MapEnv env;
+  env.Set("AEGIS_WORKER_ID", " bad:id ");
+  env.Set("LOG_FORMAT", "JSON");
+  env.Set("AEGIS_DEBUG", "true");
+  ASSERT_FALSE(AgentConfig::FromEnv(env).ok());
+  const log::Options o = LogOptionsFromEnv(env);
+  EXPECT_TRUE(o.json);
+  EXPECT_TRUE(o.debug);
+  EXPECT_EQ(o.instance_id, "bad:id");
+}
+
 }  // namespace
 }  // namespace aegis
