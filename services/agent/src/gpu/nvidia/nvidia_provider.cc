@@ -97,7 +97,7 @@ class NvidiaProvider final : public GpuProvider {
       }
     }
     log::Info("NVML", "INITIALIZED", "NVIDIA provider ready",
-              {{"gpus", absl::StrCat(devices_.size())},
+              {{"gpus", devices_.size()},
                {"model", system_.model},
                {"driver", system_.driver_version},
                {"library", nvml_->library()}});

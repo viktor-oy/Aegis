@@ -80,7 +80,7 @@ bool DcgmSdcProbe::Connect() {
   }
   connected_ = true;
   log::Info("DCGM", "CONNECTED", "connected to nv-hostengine",
-            {{"hostengine", hostengine_}, {"gpus", absl::StrCat(gpu_ids_.size())}});
+            {{"hostengine", hostengine_}, {"gpus", gpu_ids_.size()}});
   return true;
 }
 

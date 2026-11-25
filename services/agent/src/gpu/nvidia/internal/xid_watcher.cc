@@ -58,9 +58,8 @@ void XidWatcher::Record(const nvmlEventData_t& data) {
       break;
     }
   }
-  log::Warn(
-      "NVML", "XID", "XID critical error",
-      {{"gpu_uuid", e.gpu_uuid}, {"xid", std::to_string(e.code)}, {"meaning", std::string(XidDescription(e.code))}});
+  log::Warn("NVML", "XID", "XID critical error",
+            {{"gpu_uuid", e.gpu_uuid}, {"xid", e.code}, {"meaning", std::string(XidDescription(e.code))}});
   {
     std::lock_guard lock(mu_);
     pending_[e.gpu_uuid].push_back(static_cast<uint32_t>(e.code));

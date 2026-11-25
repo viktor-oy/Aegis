@@ -42,7 +42,9 @@ std::string FormatText(const Options& o, Level level, std::string_view component
   if (!component.empty()) absl::StrAppendFormat(&line, " [%-15s]", absl::AsciiStrToUpper(component));
   if (!event.empty()) absl::StrAppendFormat(&line, " [%-15s]", absl::AsciiStrToUpper(event));
   absl::StrAppendFormat(&line, " | msg=\"%s\"", message);
-  for (const auto& f : fields) absl::StrAppendFormat(&line, " %s=\"%s\"", f.key, f.value);
+  for (const auto& f : fields) {
+    absl::StrAppendFormat(&line, " %s=\"%s\"", f.key, f.value.is_string() ? f.value.get<std::string>() : Dump(f.value));
+  }
   return line;
 }
 

@@ -5,13 +5,15 @@
 #include <string>
 #include <string_view>
 
+#include "common/json.h"
+
 namespace aegis::log {
 
 enum class Level { kDebug, kInfo, kWarn, kError };
 
 struct Field {
   std::string_view key;
-  std::string value;
+  Json value;  // numbers and bools stay typed in JSON, like Go's slog
 };
 
 // same formats as services/pkg/pylogger: LOG_FORMAT=text|json, AEGIS_DEBUG=true

@@ -4,7 +4,6 @@
 #include <thread>
 #include <utility>
 
-#include "absl/strings/str_cat.h"
 #include "aegis/v1/aegis.grpc.pb.h"
 #include "concurrency/interruptible.h"
 #include "grpcpp/grpcpp.h"
@@ -158,7 +157,7 @@ StreamClient::End StreamClient::RunStream(const std::string& target, const std::
 
   if (stopping) {
     log::Info("GRPC_CLIENT", "STREAM_CLOSED", "sent SHUTTING_DOWN to control plane",
-              {{"target", target}, {"acked", final_acked ? "true" : "false"}});
+              {{"target", target}, {"acked", final_acked}});
     return End::kStopping;
   }
   if (redirected) return End::kRedirect;
@@ -167,9 +166,8 @@ StreamClient::End StreamClient::RunStream(const std::string& target, const std::
     log::Info("GRPC_CLIENT", "STREAM_CLOSED", "control plane closed the stream", {{"target", target}});
     return End::kClosed;
   }
-  log::Warn(
-      "GRPC_CLIENT", "STREAM_ERROR", "telemetry stream failed",
-      {{"target", target}, {"code", absl::StrCat(static_cast<int>(st.error_code()))}, {"error", st.error_message()}});
+  log::Warn("GRPC_CLIENT", "STREAM_ERROR", "telemetry stream failed",
+            {{"target", target}, {"code", static_cast<int>(st.error_code())}, {"error", st.error_message()}});
   return End::kFailed;
 }
 

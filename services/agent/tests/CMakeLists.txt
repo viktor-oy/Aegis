@@ -12,6 +12,7 @@ add_executable(aegis_agent_tests
   unit/health_test.cc
   unit/identity_test.cc
   unit/json_test.cc
+  unit/log_test.cc
   unit/nvidia_provider_test.cc
   unit/pseudonymizer_test.cc
   unit/registry_test.cc

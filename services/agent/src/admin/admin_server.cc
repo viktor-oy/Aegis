@@ -91,7 +91,7 @@ absl::Status AdminServer::Start() {
     server_->listen_after_bind();
     serving_ = false;
   });
-  log::Info("API", "LISTENING", "admin API listening", {{"bind", options_.bind}, {"port", absl::StrCat(bound_port_)}});
+  log::Info("API", "LISTENING", "admin API listening", {{"bind", options_.bind}, {"port", bound_port_}});
   return absl::OkStatus();
 }
 
