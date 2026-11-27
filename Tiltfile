@@ -23,9 +23,11 @@ docker_build(
     only=['services/control-plane', 'services/pkg', 'gen', 'go.mod', 'go.sum'],
 )
 
+# kafka-go consumers that join before their topic exists never get its partitions
 k8s_resource(
     workload='aegis-control-plane',
     port_forwards=aegis_ports['cp'],
+    resource_deps=['init-kafka'],
     labels=['control-plane']
 )
 
@@ -61,6 +63,7 @@ docker_build_with_restart(
 
 k8s_resource(
     workload='aegis-composer',
+    resource_deps=['init-kafka'],
     labels=['composer']
 )
 
@@ -74,5 +77,6 @@ docker_build(
 k8s_resource(
     workload='aegis-sink',
     port_forwards=aegis_ports['sink'],
+    resource_deps=['init-kafka'],
     labels=['sink']
 )
