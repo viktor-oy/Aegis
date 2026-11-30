@@ -13,7 +13,7 @@ cluster:
           AEGIS_FSM_WATCHDOG_STUCK_THRESHOLD_SECONDS: "20"
   resources:
     node:
-      count: <int>
+      count: <int> # kind nodes; with more than one, the control-plane node runs no agent, so agents = count - 1
     cp:
       count: <int>
     sink:
@@ -30,6 +30,7 @@ chain:
   - action: print
     message: "<string>" # e.g. "Starting the scenario..."
     color: "<string>" # Optional: black, red, green, yellow, blue, magenta, cyan, white
+    show_urls_with_regex: "<regex>" # Optional (print, wait, pause): prints Tilt links filtered to the Aegis log lines it matches
 
   - action: wait
     delay_seconds: <int>
@@ -43,8 +44,9 @@ chain:
     target_count: <int>
     stage_id: "<string>" # Optional, allows tracking which pods were targeted so later stages can target them again
     target_ref_id: "<string>" # Optional, uses the exact pods from a previous stage_id instead of random selection
-    correlation_id_prefix: "<string>" # Optional
+    correlation_id_prefix: "<string>" # Optional, sent to the agent so the incident's correlation_id can be traced (not for missed_heartbeat: the CP makes its own)
     wait_for_fsm_creation_timeout_ms: <int> # Optional, timeout in milliseconds to wait for the CP to natively detect and create the FSM state in Etcd
+    error_type: "<string>" # Optional, the failure type the wait above looks for; defaults to mode (overheat raises gpu_overheat, for example)
 
   - action: wait_for_fsm_state
     target_ref_id: "<string>" # Required. Targets from a previous stage_id
@@ -63,19 +65,9 @@ chain:
 
   - action: aegis-cli
     error_type: "<string>" # e.g. "latency_spike"
-    target_ref_id: "<string>" # Targets from a previous stage_id where correlation_id was saved
+    target_ref_id: "<string>" # Required. Targets from a previous stage_id
     args: ["<string>"] # e.g. ["--force", "--fix-corrupt-fsm", "--state", "HEALTHY", "--yes"]
 
   - action: kubectl_scale
-    deployment: "<string>" # e.g. "aegis-control-plane"
+    deployment: "<string>" # e.g. "aegis-composer" (Deployments only)
     replicas: <int> # e.g. 0
-
-  - action: suspend_workload
-    workload: "<string>" # e.g. "DaemonSet/aegis-agent"
-    replicas: <int> # The number of pods to KEEP running. For DaemonSets in Kind clusters (if node count > 1): actual agents = (total nodes - 1 control plane node). So if config has 3 nodes, there are 2 agents. Setting replicas to 1 here suspends exactly 1 agent.
-    target_ref_id: "<string>" # Targets a specific pod from a previous stage
-    stage_id: "<string>" # Optional ID to reference this target later
-
-  - action: resume_workload
-    workload: "<string>" # e.g. "DaemonSet/aegis-agent"
-    replicas: <int> # Number of pods to scale back up to (should match total active agents, e.g. 2)

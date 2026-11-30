@@ -60,7 +60,8 @@ def main():
         
     print(f"\033[36mCleaning up any existing processes on test ports for context {context}...\033[0m", flush=True)
     for port in ports.values():
-        kill_port(port)
+        if port is not None:
+            kill_port(port)
 
     # Also wipe out any zombie resilient-port-forward bash scripts that might be 
     # infinitely looping and re-spawning kubectl port-forwards we just killed

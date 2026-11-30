@@ -32,7 +32,7 @@ chain:
     message: "Scaling down aegis-composer to pause incident report generation..."
 
   - action: "print"
-    message: "By scaling composer to zero, we know the FSM state will pause at DIAGNOSTICS_COLLECTED. This will deterministically make our next step of publishing a forged 'delivered' message cause an FSM corruption, because it is not an event composer will publish hence an unexpected state jump!"
+    message: "By scaling composer to zero, we know the FSM state will pause at REPORT_REQUESTED. This will deterministically make our next step of publishing a forged 'delivered' message cause an FSM corruption, because no report was ever generated for it to deliver!"
 
   - action: "kubectl_scale"
     stage_id: "scale_composer_0"
@@ -59,6 +59,12 @@ chain:
     always_run_depends_on: "latency_fault_1"
     continue_on_err: true
 
+  - action: "wait_for_fsm_state"
+    error_type: "latency_spike"
+    target_ref_id: "latency_fault_1"
+    expected_state: "REPORT_REQUESTED"
+    timeout_ms: 30000
+
   - action: "print"
     message: "Forging delivery success message to trick CP into advancing the FSM to DELIVERED while Composer hasnt started processing which creates an illegal state transition..."
 
@@ -80,7 +86,7 @@ chain:
   # to expire so the Watchdog neutralizes it and marks the FSM as corrupt, BEFORE Composer is scaled back up.
   - action: "wait"
     stage_id: "wait_for_deferral_expiration_1"
-    delay_seconds: 12
+    delay_seconds: 20
     reason: "Allow the watchdog to detect the corrupted DLQ marker"
 
   # NOTE: If the Control Plane restarts (e.g. due to file changes via Tilt) during the above wait, 

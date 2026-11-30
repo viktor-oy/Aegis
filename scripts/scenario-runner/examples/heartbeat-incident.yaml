@@ -1,5 +1,5 @@
 name: "Missed Heartbeat Detection Scenario"
-description: "Simulates an agent crash and verifies the Control Plane's Watchdog catches the missed heartbeat and generates an incident."
+description: "Silences an agent and verifies the Control Plane's heartbeat expiry raises a missed_heartbeat incident that is delivered and resolved."
 cluster:
   config:
     env_overrides:
@@ -15,7 +15,6 @@ cluster:
           AEGIS_FSM_DEFERRAL_TTL_SECONDS: "30"
           AEGIS_FSM_DEFERRAL_TOLERANCE_SECONDS: "7"
   resources:
-    # IMPORTANT NOTE: if count is modified, then ensure various replicas field below are correct
     cp:
       count: 3
     node:
@@ -26,49 +25,43 @@ cluster:
     composer:
       count: 2
 chain:
+  # Deleting the agent pod would not do: on SIGTERM the agent says goodbye and the CP stops
+  # tracking it. missed_heartbeat keeps the agent running but silent, like a hung process.
   - action: "print"
-    message: "Suspending agent to simulate a node crash..."
-  
-  - action: "suspend_workload"
-    stage_id: "suspend_agent_1"
-    workload: "DaemonSet/aegis-agent"
-    replicas: 1
-    
-  - action: "print"
-    message: "Waiting 15 seconds for CP to declare a missed heartbeat..."
-    
+    message: "Silencing one agent (it stays up but stops sending telemetry) to simulate a hung node..."
+
+  - action: "inject_fault"
+    stage_id: "silent_agent_1"
+    mode: "missed_heartbeat"
+    target_count: 1
+    wait_for_fsm_creation_timeout_ms: 45000
+
   - action: "pause"
     color: "green"
-    message: "Check Tilt UI! Missed heartbeat incident should be triggered. Press Enter to restore the agent..."
+    message: "Missed heartbeat incident triggered! Check Tilt UI. Press Enter to restore the agent's heartbeats..."
     show_urls_with_regex: '(?!.*\[KAFKA_RECEIVE|.*\[KAFKA_RAW|.*\[DEFERRALS_SCANNED).*?(FSM|missed_heartbeat|incident)'
-    
-  - action: "print"
-    message: "Restoring agent to healthy state (resuming DaemonSet)..."
-    
-  - action: "resume_workload"
-    workload: "DaemonSet/aegis-agent"
-    always_run: true
-    always_run_depends_on: "suspend_agent_1"
-    continue_on_err: true
-    
-  - action: "pause"
-    color: "yellow"
-    message: >-
-      Press Enter for the FSM to finish naturally instead of using aegis-cli --force here, 
-      because using the cli to stop the stuck alert while the FSM is progressing will cause an illegal 
-      transition (RESOLVED/HEALTHY(terminal states set by aegiscli) -> <ANY STATE>) and corrupt the FSM!
 
   - action: "print"
-    message: "Waiting for the FSM to reach DELIVERED state naturally..."
-    
+    message: "Restoring the agent's heartbeats..."
+
+  - action: "inject_fault"
+    target_ref_id: "silent_agent_1"
+    mode: "normal"
+    always_run: true
+    always_run_depends_on: "silent_agent_1"
+    continue_on_err: true
+
+  - action: "print"
+    message: "Waiting for the FSM to reach DELIVERED state naturally (the CLI only resolves a delivered or failed delivery without --force)..."
+
   - action: "wait_for_fsm_state"
     stage_id: "wait_fsm_1"
-    target_ref_id: "suspend_agent_1"
+    target_ref_id: "silent_agent_1"
     error_type: "missed_heartbeat"
     expected_state: "DELIVERED"
     timeout_ms: 150000
     always_run: true
-    always_run_depends_on: "suspend_agent_1"
+    always_run_depends_on: "silent_agent_1"
     continue_on_err: false
 
   - action: "print"
@@ -76,15 +69,15 @@ chain:
     always_run: true
     always_run_depends_on: "wait_fsm_1"
     continue_on_err: true
-    
+
   - action: "aegis-cli"
-    target_ref_id: "suspend_agent_1"
+    target_ref_id: "silent_agent_1"
     error_type: "missed_heartbeat"
     args: []
     always_run: true
     always_run_depends_on: "wait_fsm_1"
     continue_on_err: true
-      
+
   - action: "pause"
     color: "green"
     message: "Resolution complete. Incident should now be healthy in Tilt. Press Enter to finish."

@@ -31,7 +31,7 @@ chain:
     message: "Scaling down aegis-composer to pause incident report generation..."
 
   - action: "print"
-    message: "By scaling composer to zero, we know the FSM state will pause at DIAGNOSTICS_COLLECTED. This will deterministically make our next step of publishing a forged 'delivered' message cause an FSM corruption, because it is not an event composer will publish hence an unexpected state jump!"
+    message: "With no composer to answer, the FSM will stop at REPORT_REQUESTED and the watchdog should flag it as stuck."
 
   - action: "kubectl_scale"
     stage_id: "scale_composer_0"
@@ -58,10 +58,17 @@ chain:
     always_run_depends_on: "latency_fault_1"
     continue_on_err: true
 
+  - action: "wait_for_fsm_state"
+    error_type: "latency_spike"
+    target_ref_id: "latency_fault_1"
+    expected_state: "REPORT_REQUESTED"
+    timeout_ms: 30000
+
+  # stuck threshold (15s) + one watchdog interval (15s)
   - action: "wait"
-    delay_seconds: 20
+    delay_seconds: 30
     reason: "Wait for watchdog to detect the stuck incident and flag it as STUCK"
-    
+
   - action: "pause"
     color: "red"
     message: "FSM should be stuck now! Check Control Plane logs in Tilt for '[STUCK_INCIDENT]'."
@@ -70,10 +77,9 @@ chain:
   - action: "print"
     color: "yellow"
     message: >-
-      We will now scale Composer back up so the FSM can finish naturally instead of using aegis-cli --force here,
-      because using the cli to resolve an active incident while Composer is or will(after it wakes up) be processing
-      will cause an illegal transition (RESOLVED/HEALTHY(set by aegiscli) -> REPORT_GENERATED) and
-      corrupt the FSM!
+      We will now scale Composer back up so the FSM can finish naturally instead of using aegis-cli --force here.
+      The CLI refuses REPORT_REQUESTED -> RESOLVED as an illegal transition, and forcing it would close the
+      incident before its report is delivered.
 
   - action: "kubectl_scale"
     deployment: "aegis-composer"

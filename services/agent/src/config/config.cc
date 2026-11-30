@@ -52,7 +52,7 @@ absl::StatusOr<DataSource> ParseDataSource(std::string raw) {
   if (raw == "GPU") return DataSource::kGpu;
   if (raw == "GPU-MOCK" || raw == "GPU_MOCK") return DataSource::kGpuMock;
   if (raw == "MOCK") {
-    // the Helm default and the scenario runner still say MOCK
+    // the old name; still accepted so existing values files keep working
     log::Warn("CONFIG", "DEPRECATED_VALUE", "AEGIS_TELEMETRY_DATA_SOURCE=MOCK is deprecated, use SYNTHETIC");
     return DataSource::kSynthetic;
   }

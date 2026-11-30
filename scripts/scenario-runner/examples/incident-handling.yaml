@@ -14,7 +14,6 @@ cluster:
           AEGIS_FSM_DEFERRAL_TTL_SECONDS: "30"
           AEGIS_FSM_DEFERRAL_TOLERANCE_SECONDS: "7"
   resources:
-    # IMPORTANT NOTE: if count is modified, then ensure various replicas field below are correct
     cp:
       count: 3
     node:
