@@ -165,6 +165,7 @@ ends with `## Appendix: Diagnostic Artifacts`, holding the exact sanitized artif
 ```json
 {
   "markdown": "<full Markdown string>",
+  "severity": "warning | critical",
   "metadata": {
     "model":                 "<model name>",
     "prompt_version":        "aegis-report-v3",
@@ -179,8 +180,9 @@ ends with `## Appendix: Diagnostic Artifacts`, holding the exact sanitized artif
 ```
 
 `artifact_echo_removed` counts copies of artifacts the model wrote itself and the Composer
-removed; `redactions` counts hits of the pre-LLM redaction guard. The sink fills the report's
-`incident_id`, `worker_id` and `correlation_id` from the envelope.
+removed; `redactions` counts hits of the pre-LLM redaction guard. `severity` is the CP's
+detection severity, copied from `aegis.report.requested`; the email sink puts it in the subject.
+The sink fills the report's `incident_id`, `worker_id` and `correlation_id` from the envelope.
 
 ---
 

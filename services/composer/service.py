@@ -54,6 +54,8 @@ class GeneratedReport:
     markdown: str
     metadata: dict[str, object]
     correlation_id: str
+    # the CP's detection severity, passed through for the sinks (email subject)
+    severity: str = ""
 
     def to_event(self, source_event: dict[str, object], event_id: str) -> dict[str, object]:
         return {
@@ -68,6 +70,7 @@ class GeneratedReport:
             "causation_id": source_event.get("event_id", ""),
             "payload": {
                 "markdown": self.markdown,
+                "severity": self.severity,
                 "metadata": self.metadata,
             },
         }
@@ -234,6 +237,7 @@ class ComposerService:
             worker_id=worker_id,
             markdown=markdown,
             correlation_id=correlation_id,
+            severity=str(payload.get("severity") or ""),
             metadata={
                 "model": self.inference_client.model,
                 "prompt_version": self.prompt_version,

@@ -87,6 +87,7 @@ def test_generated_report_event_targets_kafka_payload() -> None:
     assert output["event_type"] == "aegis.report.generated"
     assert output["causation_id"] == "diag-event-1"
     assert "markdown" in output["payload"]
+    assert output["payload"]["severity"] == "critical"
 
 
 def test_validator_rejects_missing_sections() -> None:
