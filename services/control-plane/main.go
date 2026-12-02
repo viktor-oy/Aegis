@@ -78,7 +78,7 @@ func main() {
 	kafkaBrokers := requireEnv("AEGIS_KAFKA_BROKERS")
 	store, err := membership.NewEtcdStore(strings.Split(etcdUrls, ","))
 	if err != nil {
-		slog.Error("failed to connect to etcd", "error", err)
+		slog.Error("failed to connect to etcd", "component", "MAIN", "event", "ETCD_CONNECT_ERR", "error", err)
 		os.Exit(1)
 	}
 	member := hashring.Member{ID: id, Address: address}

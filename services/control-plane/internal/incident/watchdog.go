@@ -212,7 +212,7 @@ func (w *Watchdog) InspectOnce(ctx context.Context, now time.Time) (int, int, er
 		}
 
 		if inc.IncidentID != "" && IsStale(ctx, w.store, d.WorkerID, d.ErrorType, inc.IncidentID) {
-			slog.Debug("ignoring stale expiring deferral", "component", "WATCHDOG", "worker_id", d.WorkerID, "incident_id", inc.IncidentID)
+			slog.Debug("ignoring stale expiring deferral", "component", "WATCHDOG", "event", "STALE_DEFERRAL_IGNORED", "worker_id", d.WorkerID, "incident_id", inc.IncidentID)
 			_ = w.store.DeleteDeferredEvent(ctx, d.WorkerID, d.ErrorType, TopicDeliveryStatus)
 			continue
 		}

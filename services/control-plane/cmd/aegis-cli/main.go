@@ -212,7 +212,7 @@ func main() {
 
 	store, err := membership.NewEtcdStore(strings.Split(*etcdUrlsStr, ","))
 	if err != nil {
-		slog.Error("failed to connect to etcd", "component", "CLI", "error", err)
+		slog.Error("failed to connect to etcd", "component", "CLI", "event", "ETCD_CONNECT_ERR", "error", err)
 		os.Exit(1)
 	}
 	pub := kafka.NewKafkaPublisher(strings.Split(*kafkaBrokersStr, ","))

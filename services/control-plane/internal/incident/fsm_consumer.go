@@ -109,13 +109,13 @@ func (c *FSMConsumer) handleReportGenerated(ctx context.Context, topic string, p
 	}
 
 	if IsStale(ctx, c.store, workerID, errorType, incidentID) {
-		slog.Debug("ignoring stale kafka event for old incident", "component", "FSM_CONSUMER", "worker_id", workerID)
+		slog.Debug("ignoring stale kafka event for old incident", "component", "FSM_CONSUMER", "event", "STALE_EVENT_IGNORED", "worker_id", workerID)
 		return nil
 	}
 
 	locked, err := c.store.AcquireFSMLock(ctx, workerID, errorType, incidentID, 5*time.Second)
 	if err != nil || !locked {
-		slog.Debug("could not acquire lock for report generated, skipping", "worker_id", workerID, "error_type", errorType)
+		slog.Debug("could not acquire lock for report generated, skipping", "component", "FSM_CONSUMER", "event", "LOCK_BUSY_SKIP", "worker_id", workerID, "error_type", errorType)
 		return nil
 	}
 	defer func() { _ = c.store.ReleaseFSMLock(ctx, workerID, errorType, incidentID) }()
@@ -129,7 +129,7 @@ func (c *FSMConsumer) handleReportGenerated(ctx context.Context, topic string, p
 	// For any other state mismatch, we intentionally DO NOT skip, and that means if the next state if invalid
 	// the corruption marker could be triggered for absolute FSM trustworthiness.
 	if err == nil && existing != nil && (existing.CurrentState == string(state.WorkerResolved) || existing.CurrentState == string(state.WorkerHealthy)) {
-		slog.Debug("ignoring late incident report event because FSM is already resolved or healthy", "component", "FSM_CONSUMER", "worker_id", workerID, "incident_id", incidentID, "state", existing.CurrentState)
+		slog.Debug("ignoring late incident report event because FSM is already resolved or healthy", "component", "FSM_CONSUMER", "event", "LATE_EVENT_IGNORED", "worker_id", workerID, "incident_id", incidentID, "state", existing.CurrentState)
 		return nil
 	}
 
@@ -218,7 +218,7 @@ func (c *FSMConsumer) handleDeliveryStatus(ctx context.Context, topic string, pa
 	}
 
 	if IsStale(ctx, c.store, workerID, errorType, incidentID) {
-		slog.Debug("ignoring stale kafka event for old incident", "component", "FSM_CONSUMER", "worker_id", workerID)
+		slog.Debug("ignoring stale kafka event for old incident", "component", "FSM_CONSUMER", "event", "STALE_EVENT_IGNORED", "worker_id", workerID)
 		return nil
 	}
 
@@ -227,7 +227,7 @@ func (c *FSMConsumer) handleDeliveryStatus(ctx context.Context, topic string, pa
 		// TODO: instead of simply returning nil which could signal that no err occured keep the FSM stuck indefinitely, we need to return a specific err signal for this err so that the caller of the method can do a retry e.g. the main.fsmconsumer_loop routine will prevent a kafka commit which effectively retries processing on next loop
 		// This has to be ensure throughout fsmconsumer, because loosing events that progresses the FSM is a fundamental flaw that reduces FSM efficacy, event though leaves FSM trustworthiness intact
 		if err != nil || !locked {
-			slog.Debug("could not acquire lock for delivery status, skipping", "worker_id", workerID, "error_type", errorType)
+			slog.Debug("could not acquire lock for delivery status, skipping", "component", "FSM_CONSUMER", "event", "LOCK_BUSY_SKIP", "worker_id", workerID, "error_type", errorType)
 			return nil
 		}
 		defer func() { _ = c.store.ReleaseFSMLock(ctx, workerID, errorType, incidentID) }()
@@ -239,7 +239,7 @@ func (c *FSMConsumer) handleDeliveryStatus(ctx context.Context, topic string, pa
 
 	existing, err := c.store.GetWorkerState(ctx, workerID, errorType)
 	if err == nil && existing != nil && (existing.CurrentState == string(state.WorkerResolved) || existing.CurrentState == string(state.WorkerHealthy)) {
-		slog.Debug("ignoring late delivery status event because FSM is already resolved or healthy", "component", "FSM_CONSUMER", "worker_id", workerID, "incident_id", incidentID, "state", existing.CurrentState)
+		slog.Debug("ignoring late delivery status event because FSM is already resolved or healthy", "component", "FSM_CONSUMER", "event", "LATE_EVENT_IGNORED", "worker_id", workerID, "incident_id", incidentID, "state", existing.CurrentState)
 		return nil
 	}
 

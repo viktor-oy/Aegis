@@ -27,9 +27,19 @@ _STANDARD_ATTRS = {
     "processName",
     "process",
     "message",
+    "taskName",
     "component",
     "event",
+    # uvicorn's colored copy of msg
+    "color_message",
 }
+
+
+def _component_and_event(record: logging.LogRecord) -> tuple[str, str]:
+    # library records (aiokafka, uvicorn, httpx) carry neither; name them after their package
+    component = getattr(record, "component", None) or record.name.split(".")[0]
+    event = getattr(record, "event", None) or "LIBRARY_LOG"
+    return component.upper(), event.upper()
 
 
 class AegisDevFormatter(logging.Formatter):
@@ -38,8 +48,7 @@ class AegisDevFormatter(logging.Formatter):
         self.instance_id = instance_id
 
     def format(self, record: logging.LogRecord) -> str:
-        component = getattr(record, "component", None)
-        event = getattr(record, "event", None)
+        component, event = _component_and_event(record)
 
         # formatTime has no milliseconds
         time_str = self.formatTime(record, "%Y-%m-%d %H:%M:%S") + f".{int(record.msecs):03d}"
@@ -50,10 +59,7 @@ class AegisDevFormatter(logging.Formatter):
         if self.instance_id:
             prefix += f" [{self.instance_id}]"
 
-        if component:
-            prefix += f" [{component.upper():<15}]"
-        if event:
-            prefix += f" [{event.upper():<15}]"
+        prefix += f" [{component:<15}] [{event:<15}]"
 
         msg = f'msg="{record.getMessage()}"'
 
@@ -80,13 +86,7 @@ class AegisJsonFormatter(logging.Formatter):
             "msg": record.getMessage(),
         }
 
-        component = getattr(record, "component", None)
-        if component:
-            log_record["component"] = component
-
-        event = getattr(record, "event", None)
-        if event:
-            log_record["event"] = event
+        log_record["component"], log_record["event"] = _component_and_event(record)
 
         if self.instance_id:
             log_record["instance_id"] = self.instance_id
