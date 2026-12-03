@@ -378,7 +378,7 @@ Aegis services are configured heavily via environment variables. Recently added/
 End-to-End tests are great for binary CI/CD pipelines, but they absolutely suck for demonstrating system resilience at massive async scale. 
 To actually prove Aegis's fault tolerance, we built a **Scenario Runner**.
 
-Instead of a rigid test, the Scenario Runner is a chaos script that injects staggered faults into a heavily scaled cluster (e.g., 10 CPs, 30 Agents) on a delay timer. You literally get to sit back and watch the system dynamically rebalance and recover in real-time.
+Instead of a rigid test, the Scenario Runner is a chaos script that injects staggered faults into a multi-node cluster (several CP replicas, one agent per kind worker node) and checks the incident FSM in Etcd at each step. You get to watch the system detect, report and recover in real time.
 
 ### Example: Successful FSM Validation
 1. **Trigger the scenario:**
@@ -386,7 +386,7 @@ Instead of a rigid test, the Scenario Runner is a chaos script that injects stag
    make scenario FILE=scripts/scenario-runner/examples/incident-handling.yaml
    ```
 2. **Observe the system react:**
-   👉 [Click here to view the live filtered logs for this incident in Tilt](http://localhost:10354/r/(all)/overview?q=scenario-latency)
+   👉 [Click here to view the live filtered logs for this incident in Tilt](http://localhost:10354/r/(all)/overview?term=scenario-latency)
 
 > [!TIP]
 > **Engineering Decision: Unified Observability UX**
@@ -394,8 +394,9 @@ Instead of a rigid test, the Scenario Runner is a chaos script that injects stag
 
 ### Advanced Scenario Primitives
 The Scenario Runner dynamically manipulates the cluster in real-time. It supports injecting deterministic faults like `latency_spike` directly into agent processes (via `POST /simulate` on agents running the `SYNTHETIC` data source), as well as native Kubernetes primitives to simulate catastrophic infrastructure failure:
-- **`suspend_workload` & `resume_workload`**: Cleanly simulate node deaths or process lockups generically across both `Deployments` (via scale-to-zero) and `DaemonSets` (via impossible nodeSelector eviction patches).
-- **`env_overrides` (Dynamic Kustomize Injection)**: To force edge cases (like heartbeat timeouts), the runner seamlessly injects scenario-specific configuration variables into the active cluster natively via Kustomize JSON patching, completely isolating the test state without hardcoded side effects.
+- **Agent-process faults**: `missed_heartbeat` keeps an agent running but silent, so the CP's heartbeat expiry raises the incident. Deleting the pod would not: on SIGTERM the agent says goodbye and the CP stops tracking it.
+- **`kubectl_scale`**: Scale a Deployment (e.g. the composer to zero) to stall the pipeline and watch the watchdog flag the stuck incident.
+- **`env_overrides` (Dynamic Kustomize Injection)**: To force edge cases (like heartbeat timeouts), the runner injects scenario-specific environment variables into the workloads via Kustomize strategic merge patches, without touching the shared overlays.
 
 ## Testing
 
@@ -613,7 +614,7 @@ Crucially, **the Watchdog publishes this metric continuously to the Kafka DLQ to
 
 ## Disaster Simulation & Scenario Runner
 
-To safely verify Aegis behavior in a controlled environment, SREs can execute deterministic disaster scenarios using the `scenario_runner.py` script. 
+To safely verify Aegis behavior in a controlled environment, SREs can execute deterministic disaster scenarios using `scripts/scenario-runner/runner.py`. 
 
 The runner orchestrates multiple control planes and agent daemonsets on a realistic `kind` cluster, executing a sequence of time-delayed faults directly against the agent instances.
 
@@ -626,71 +627,11 @@ Scenarios are defined in YAML. A sample configuration with all available opcodes
 make scenario FILE=<path-to-scenario.yaml> [ARGS="--verbose"]
 ```
 
-**Scenario Syntax (from `scenario.sample.yaml`):**
-```yaml
-name: "Sample Scenario Configuration"
-cluster:
-  config:
-    env_overrides:
-      - target: "StatefulSet/aegis-control-plane"
-        envs:
-          AEGIS_HEARTBEAT_EXPIRY_SECONDS: "5"
-  resources:
-    node:
-      count: <int>
-    cp:
-      count: <int>
-    sink:
-      count: <int>
-    composer:
-      count: <int>
-
-chain:
-  # Universal Stage Options (applicable to any action):
-  # continue_on_err: <boolean> # Optional, defaults to false.
-  # always_run: <boolean>      # Optional, executes even during abort.
-  # always_run_depends_on: "<string>" # Optional, if always_run is true, this stage only executes if the specified stage_id was reached.
-
-  - action: print
-    message: "<string>" # e.g. "Starting the scenario..."
-
-  - action: wait
-    delay_seconds: <int>
-
-  - action: pause
-    message: "<string>" # e.g. "Scenario paused. Press Enter to continue..."
-
-  - action: inject_fault
-    mode: "<string>" # e.g. "latency_spike", "missed_heartbeat", "vram_pressure", "normal"
-    target_count: <int>
-    stage_id: "<string>" # Optional, allows tracking which pods were targeted so later stages can target them again
-    target_ref_id: "<string>" # Optional, uses the exact pods from a previous stage_id instead of random selection
-    correlation_id_prefix: "<string>" # Optional
-    wait_for_fsm_creation_timeout_ms: <int> # Optional, wait for the CP to natively detect and create the FSM state
-
-  - action: kafka_produce_message
-    topic: "<string>" # e.g. "aegis.report.delivery.status"
-    target_ref_id: "<string>" # Required. Targets from a previous stage_id where correlation_id was saved
-    inject_incident_id: <boolean> # Optional, dynamically fetches the incident_id from Etcd and injects it into the payload
-    wait_for_fsm_creation_timeout_ms: <int> # Optional, wait for the incident to be created when inject_incident_id is true
-    error_type: "<string>" # Optional, required if inject_incident_id is true
-    payload: # Optional, arbitrary JSON payload
-      <key>: "<value>"
-
-  - action: wait_for_fsm_state
-    target_ref_id: "<string>" # Required. Targets from a previous stage_id
-    state: "<string>"
-    timeout_ms: <int>
-
-  - action: aegis-cli
-    error_type: "<string>" # e.g. "latency_spike"
-    target_ref_id: "<string>" # Targets from a previous stage_id
-    args: ["<string>"] # e.g. ["--force", "--fix-corrupt-fsm", "--state", "HEALTHY"]
-```
+Actions: `print`, `wait`, `pause`, `inject_fault`, `wait_for_fsm_state`, `kafka_produce_message`, `aegis-cli` and `kubectl_scale`. The runner exits non-zero if a stage fails, so a scenario doubles as an end-to-end check. Working examples live in `scripts/scenario-runner/examples/`.
 
 > [!WARNING]
 > **FSM CORRUPTION WARNING IN SCENARIOS**
-> If your `runner.yaml` uses the `aegis-cli` action to forcefully resolve an incident while background background processes (like the AI Composer or Sink Worker retries) are still executing, you will trigger the exact FSM corruption race condition described in the CLI section above. Always use `pause` or `wait` actions to let FSM states cleanly settle before issuing an automated repair.
+> If a scenario uses the `aegis-cli` action with `--force` before the FSM settles, it can race the CP's own transitions (see the CLI section above). Wait for `DELIVERED` with `wait_for_fsm_state` before resolving.
 
 ### Local & Integration Test Logging
 Because integration tests (`make test-control-plane-intg`) and scenario runner executions run background processes or spawn local Go processes (`cp-a`, `cp-b`), their logs are not centrally aggregated and can clutter test output. To ensure an unbroken debug trail during complex FSM testing without polluting production configurations, Aegis employs a robust file-logging mechanism natively supported by the test frameworks:
