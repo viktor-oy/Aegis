@@ -53,7 +53,7 @@ admin API.
 | `AEGIS_NODE_ID` | required | node name |
 | `AEGIS_CP_BOOTSTRAP_URLS` | `aegis-control-plane:50051` | comma separated |
 | `AEGIS_TELEMETRY_DATA_SOURCE` | `SYNTHETIC` | `GPU`, `GPU-MOCK`, `SYNTHETIC` (`MOCK` accepted) |
-| `AEGIS_SIMULATION_MODE` | `normal` | SYNTHETIC: all modes; others: `missed_heartbeat`, `freeze`, `network_partition`, `restart` |
+| `AEGIS_SIMULATION_MODE` | `normal` | SYNTHETIC: all modes; others: `normal`, `missed_heartbeat`, `freeze`, `network_partition`, `restart` |
 | `AEGIS_HEARTBEAT_INTERVAL_SECONDS` | `5` | |
 | `AEGIS_AGENT_API_BIND` / `AEGIS_AGENT_API_PORT` | `0.0.0.0` / `8080` | |
 | `AEGIS_GPU_VENDOR` / `AEGIS_GPU_MODEL` / `AEGIS_GPU_DRIVER_VERSION` | unset | declared GPU type, verified against the driver |

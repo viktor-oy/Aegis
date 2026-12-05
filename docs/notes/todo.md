@@ -198,6 +198,31 @@ CLASSIFY
   - secret rotation notes
   - pod-level `podSecurityContext` on the Aegis workloads (only container-level is set)
 
+- [ ] Behaviour the README used to claim, not built yet (the docs now say what the code does):
+  - FSM consumer skips an event when the FSM lock is busy and still commits the offset, so the event is lost (fsm_consumer.go:117,229, there's a TODO). README said consumers block until the state is persisted
+  - malformed JSON on an FSM topic is retried every 5s forever, stalls the partition
+  - detection returns the first matching rule per sample, so a concurrent fault (e.g. ecc_burst during a sustained gpu_overheat) only shows up once the first one stops matching. README said they run independently
+  - only an early DELIVERED is deferred. An early DELIVERY_FAILED (aegis.report.delivery.dlq) while REPORT_REQUESTED corrupts the FSM
+  - deferral expiry: AEGIS_FSM_DEFERRAL_TOLERANCE_SECONDS (120) < watchdog interval (300), so a deferral can expire between two scans and never get flagged
+  - watchdog counts DELIVERED/DELIVERY_FAILED as stuck, so every finished incident re-alerts each scan until someone resolves it (see the STUCK_FAILED item at the top)
+  - aegis-cli writes etcd without the FSM lock, can race the FSM consumer
+  - sink idempotency: `seen` is per pod, in memory, and set before the status is published. If the status publish fails the retry gets duplicate_skipped, no status ever goes out and the FSM sits in DELIVERY_IN_PROGRESS. A restarted pod delivers again (file sink writes a new file)
+  - SRE replay of aegis.report.generated to regenerate/redeliver a report: sinks answer duplicate_skipped and the CP marks a DELIVERED FSM corrupt
+  - aegis.report.delivery.retry and aegis.report.delivery.requested are declared but nothing uses them (sink retries in-process)
+  - composer: json.loads sits outside the try, a malformed message kills the consumer -> /health 503 -> restart -> same message (crash loop). LLM errors retry the same message every 5s forever, blocks the partition
+  - aegis.cp.corrupt-fsm.dlq: keyed by worker_id (README said worker_id:error_type), 4 record types share it (illegal transition, stuck alert, marker alert, repair audit), and a repair sends no null-value tombstone. Compaction keeps one record per worker, so the repair audit or the original corrupt event gets wiped by the next alert. Idea: keep this topic for corrupt records only, keyed worker_id:error_type, tombstone on repair; alerts + audits go to a delete-policy topic
+  - metrics exporter: the aegis_fsm_* names are only a `metric` field on log lines, nothing exports counters
+  - helm: heartbeat expiry 30s vs agent interval 15s (2x, README says >= 3x). Template fallbacks for the watchdog env (20/10/5) disagree with values.yaml (900/1020/120)
+  - prompt overrides through the chart: AEGIS_COMPOSER_*_PROMPT hard-coded to "", no volume for the prompts dir
+  - AEGIS_REDACTION_KEY: chart only wires the Secret when agent.redactionKeySecret.name is set, nothing sets it, so every pod gets a random key
+  - email: only artifact lines are capped at 512 bytes, LLM prose isn't, and the body isn't QP-encoded (SMTP 998-char line limit)
+  - creating the test cluster runs `pkill tilt` and clear-tilt-ports kills every resilient-port-forward.sh, so both take down a running dev session
+  - published helm repo (README had `helm repo add aegis https://charts.aegis.io`). Chart image defaults are also `aegis-*:latest`
+  - minikube / k3d support, it's Kind only
+  - vLLM / KServe as tested backends, only Ollama is deployed (vLLM is just a fallback URL in llm_client.py)
+  - e2e and chaos suites (tests/e2e, tests/chaos) and whatever was meant to write reports/integration and reports/chaos
+  - Tiltfile.infra comment still says OLLAMA_MODEL picks the model, it's only the image build arg (pod uses helm llm.model)
+
 - tmp folder usage scoped
 - ensure intg log prints are properly ordered
 - remove sink http test skip()
