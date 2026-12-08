@@ -15,10 +15,10 @@ def read_topic_names(path: Path) -> list[str]:
 def main() -> int:
     root = Path(__file__).resolve().parents[1]
     topics = read_topic_names(root / "infra/kafka/topics.yaml")
-    readme = (root / "README.md").read_text(encoding="utf-8")
-    missing = [topic for topic in topics if topic not in readme]
+    kafka_doc = (root / "docs/api/kafka.md").read_text(encoding="utf-8")
+    missing = [topic for topic in topics if topic not in kafka_doc]
     if missing:
-        print("README is missing topics:")
+        print("docs/api/kafka.md is missing topics:")
         for topic in missing:
             print(f"- {topic}")
         return 1
@@ -28,4 +28,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

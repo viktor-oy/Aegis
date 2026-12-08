@@ -217,8 +217,8 @@ this is the bare delivery result, not the common envelope.
 ```
 
 The Control Plane moves the FSM to `DELIVERED` on `status: "delivered"`. A `DELIVERED` that
-arrives before `REPORT_GENERATED` is deferred (see "Out-of-Order Kafka Event Deferral" in the
-README).
+arrives before `REPORT_GENERATED` is deferred (see
+[Out-of-Order Kafka Event Deferral](../guides/architecture.md#3-out-of-order-kafka-event-deferral-fsm-integrity)).
 
 ---
 
@@ -239,6 +239,27 @@ before giving up.
 Emitted when every sink failed after its attempts. Same bare result as `delivery.status`, with
 `status: "dlq"` and the last sink's `error`. The Control Plane moves the FSM to
 `DELIVERY_FAILED`.
+
+---
+
+### aegis.cp.corrupt-fsm.dlq
+
+**Published by**: Control Plane (FSM transitions, Watchdog) and `aegis-cli`  
+**Partitions**: 12 | **Retention**: compacted (`cleanup.policy: compact`)
+
+FSMs that need a human. Every message uses the common envelope, keyed by `worker_id`, and
+`causation_id` is `<worker_id>:<error_type>` (the marker key, for marker alerts). Four
+`event_type`s share the topic:
+
+| `event_type` | Sent when | Payload |
+|-------|-----------|---------|
+| `aegis.cp.fsm_illegal_transition` | a transition is rejected, or the Watchdog finds a deferred event about to expire | `from_state`, `to_state`, `error`, `metric` (plus `deferred: true` from the Watchdog) |
+| `aegis.cp.fsm_stuck_incident` | every Watchdog scan while an FSM is stuck | `stuck_duration_seconds`, `metric` |
+| `aegis.cp.fsm_corrupt_marker` | every Watchdog scan while a DLQ marker exists | `marker`, `metric` |
+| `aegis.cp.corrupt-fsm.repair` | `aegis-cli resolve --fix-corrupt-fsm` (or `--fix-all`) | `action`, `fix_corrupt_fsm`, `force`, `from_state`, `new_state` |
+
+Compaction keeps the latest record per worker; see
+[operations.md](../guides/operations.md#dlq-log-compaction-semantics).
 
 ---
 
