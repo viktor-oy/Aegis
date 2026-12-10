@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"github.com/aegis/aegis/services/control-plane/internal/testutil"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/aegis/aegis/services/control-plane/internal/incident"
 	"github.com/aegis/aegis/services/control-plane/internal/membership"
 	"github.com/aegis/aegis/services/control-plane/internal/state"
 )
@@ -73,9 +76,69 @@ func TestRunResolve_FixCorruptFSM(t *testing.T) {
 		t.Fatalf("expected DLQ marker to be cleared")
 	}
 
+	key := "worker-20:" + string(state.FailureGPUOverheat)
 	events := pub.Events()
-	if len(events) != 1 || events[0].Envelope.EventType != "aegis.cp.corrupt-fsm.repair" {
-		t.Fatalf("expected repair tombstone event, got %v", events)
+	if len(events) != 2 {
+		t.Fatalf("expected a tombstone and a repair audit, got %v", events)
+	}
+	if !events[0].Tombstone || events[0].Topic != incident.TopicCorruptFSMDLQ || events[0].Key != key {
+		t.Fatalf("expected a tombstone for %q on the DLQ, got %+v", key, events[0])
+	}
+	audit := events[1]
+	if audit.Tombstone || audit.Topic != incident.TopicFSMAlerts || audit.Key != key || audit.Envelope.EventType != "aegis.cp.corrupt-fsm.repair" {
+		t.Fatalf("expected a repair audit keyed %q on the alerts topic, got %+v", key, audit)
+	}
+	if audit.Envelope.Payload["evidence"] != "corrupt fsm marker" {
+		t.Fatalf("expected the cleared marker in the audit, got %v", audit.Envelope.Payload)
+	}
+}
+
+func TestRunResolve_ForceClearingMarkerTombstones(t *testing.T) {
+	store := testutil.NewMockStore()
+	pub := &testutil.MockPublisher{}
+	ctx := context.Background()
+
+	_ = store.SetWorkerState(ctx, membership.WorkerState{
+		WorkerID:     "worker-21",
+		ErrorType:    string(state.FailureECCBurst),
+		IncidentID:   "inc-210",
+		CurrentState: string(state.WorkerReportRequested),
+	}, "", 0, 0)
+	_ = store.SetDLQMarker(ctx, "worker-21", string(state.FailureECCBurst), "illegal transition")
+
+	// --force without --fix-corrupt-fsm still clears the marker, so the DLQ record has to go too
+	if err := RunResolve(ctx, store, pub, "worker-21", string(state.FailureECCBurst), false, true, "", time.Now().UTC()); err != nil {
+		t.Fatalf("RunResolve failed: %v", err)
+	}
+
+	events := pub.Events()
+	if len(events) != 2 || !events[0].Tombstone || events[1].Envelope.EventType != "aegis.cp.corrupt-fsm.repair" {
+		t.Fatalf("expected a tombstone and a repair audit, got %v", events)
+	}
+}
+
+func TestRunResolve_FixCorruptFSM_PublishFailure(t *testing.T) {
+	store := testutil.NewMockStore()
+	pub := &testutil.MockPublisher{Err: errors.New("kafka down")}
+	ctx := context.Background()
+
+	_ = store.SetWorkerState(ctx, membership.WorkerState{
+		WorkerID:     "worker-22",
+		ErrorType:    string(state.FailureGPUOverheat),
+		IncidentID:   "inc-220",
+		CurrentState: string(state.WorkerSuspected),
+	}, "", 0, 0)
+	_ = store.SetDLQMarker(ctx, "worker-22", string(state.FailureGPUOverheat), "corrupt fsm marker")
+
+	err := RunResolve(ctx, store, pub, "worker-22", string(state.FailureGPUOverheat), true, false, "", time.Now().UTC())
+	if err == nil || !strings.Contains(err.Error(), "repaired in etcd") {
+		t.Fatalf("expected the publish failure to be reported, got %v", err)
+	}
+
+	// etcd is still repaired; only the kafka side failed
+	st, _ := store.GetWorkerState(ctx, "worker-22", string(state.FailureGPUOverheat))
+	if st == nil || st.CurrentState != string(state.WorkerHealthy) {
+		t.Fatalf("expected state HEALTHY, got %+v", st)
 	}
 }
 

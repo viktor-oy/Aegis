@@ -152,8 +152,9 @@ func MarkFSMCorrupt(ctx context.Context, store Store, publisher kafka.Publisher,
 		for k, v := range extraPayload {
 			payload[k] = v
 		}
-		env := kafka.NewEnvelope("aegis.cp.fsm_illegal_transition", inc, producer, fmt.Sprintf("%s:%s", inc.WorkerID, inc.FailureType), payload, time.Now().UTC())
-		if err := publisher.Publish(ctx, TopicCorruptFSMDLQ, env); err != nil {
+		key := kafka.FSMKey(inc.WorkerID, string(inc.FailureType))
+		env := kafka.NewEnvelope("aegis.cp.fsm_illegal_transition", inc, producer, key, payload, time.Now().UTC())
+		if err := publisher.PublishKeyed(ctx, TopicCorruptFSMDLQ, key, env); err != nil {
 			return fmt.Errorf("failed to publish to DLQ topic: %w", err)
 		}
 	}

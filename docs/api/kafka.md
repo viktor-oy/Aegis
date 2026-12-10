@@ -244,22 +244,37 @@ Emitted when every sink failed after its attempts. Same bare result as `delivery
 
 ### aegis.cp.corrupt-fsm.dlq
 
-**Published by**: Control Plane (FSM transitions, Watchdog) and `aegis-cli`  
+**Published by**: Control Plane (FSM transitions, Watchdog); `aegis-cli` sends the tombstones  
 **Partitions**: 12 | **Retention**: compacted (`cleanup.policy: compact`)
 
-FSMs that need a human. Every message uses the common envelope, keyed by `worker_id`, and
-`causation_id` is `<worker_id>:<error_type>` (the marker key, for marker alerts). Four
-`event_type`s share the topic:
+One record per corrupt FSM, keyed `<worker_id>:<error_type>` (`causation_id` is the same
+string). Once compacted, the topic holds the FSMs that are corrupt right now and nothing else.
 
 | `event_type` | Sent when | Payload |
 |-------|-----------|---------|
 | `aegis.cp.fsm_illegal_transition` | a transition is rejected, or the Watchdog finds a deferred event about to expire | `from_state`, `to_state`, `error`, `metric` (plus `deferred: true` from the Watchdog) |
+
+On a repair (`--fix-corrupt-fsm` or `--fix-all`), or a `--force` resolve that clears a marker,
+`aegis-cli` sends a tombstone for that key: a null value, no envelope.
+Compaction then drops the FSM from the topic; see
+[operations.md](../guides/operations.md#dlq-log-compaction-semantics).
+
+---
+
+### aegis.cp.fsm.alerts
+
+**Published by**: Control Plane (Watchdog) and `aegis-cli`  
+**Partitions**: 12 | **Retention**: 30 days
+
+Watchdog alerts and the repair audit trail. It's time-retained, so a later alert never replaces
+an earlier record. Keyed `<worker_id>:<error_type>`. `causation_id` is the same string, except
+for marker alerts, where it's the Etcd marker key.
+
+| `event_type` | Sent when | Payload |
+|-------|-----------|---------|
 | `aegis.cp.fsm_stuck_incident` | every Watchdog scan while an FSM is stuck | `stuck_duration_seconds`, `metric` |
 | `aegis.cp.fsm_corrupt_marker` | every Watchdog scan while a DLQ marker exists | `marker`, `metric` |
-| `aegis.cp.corrupt-fsm.repair` | `aegis-cli resolve --fix-corrupt-fsm` (or `--fix-all`) | `action`, `fix_corrupt_fsm`, `force`, `from_state`, `new_state` |
-
-Compaction keeps the latest record per worker; see
-[operations.md](../guides/operations.md#dlq-log-compaction-semantics).
+| `aegis.cp.corrupt-fsm.repair` | `aegis-cli resolve` clears a DLQ marker, or runs with `--fix-corrupt-fsm` | `action`, `fix_corrupt_fsm`, `force`, `from_state`, `new_state`, `evidence` (the cleared marker, empty if there wasn't one) |
 
 ---
 

@@ -46,6 +46,10 @@ func (p *KafkaPublisher) Close() error {
 }
 
 func (p *KafkaPublisher) Publish(ctx context.Context, topic string, envelope state.EventEnvelope) error {
+	return p.PublishKeyed(ctx, topic, envelope.WorkerID, envelope) // Partition by WorkerID
+}
+
+func (p *KafkaPublisher) PublishKeyed(ctx context.Context, topic, key string, envelope state.EventEnvelope) error {
 	payloadBytes, err := json.Marshal(envelope)
 	if err != nil {
 		return err
@@ -53,7 +57,15 @@ func (p *KafkaPublisher) Publish(ctx context.Context, topic string, envelope sta
 
 	return p.writer.WriteMessages(ctx, kafka.Message{
 		Topic: topic,
-		Key:   []byte(envelope.WorkerID), // Partition by WorkerID
+		Key:   []byte(key),
 		Value: payloadBytes,
+	})
+}
+
+func (p *KafkaPublisher) PublishTombstone(ctx context.Context, topic, key string) error {
+	// kafka-go sends a nil Value as null, which is what compaction treats as a delete
+	return p.writer.WriteMessages(ctx, kafka.Message{
+		Topic: topic,
+		Key:   []byte(key),
 	})
 }

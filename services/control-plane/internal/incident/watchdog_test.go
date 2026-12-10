@@ -119,8 +119,11 @@ func TestWatchdog_StuckIncidentDetection(t *testing.T) {
 	}
 
 	events := pub.Events()
-	if len(events) != 1 || events[0].Topic != TopicCorruptFSMDLQ {
-		t.Fatalf("expected 1 alert published to DLQ topic, got %v", events)
+	if len(events) != 1 || events[0].Topic != TopicFSMAlerts {
+		t.Fatalf("expected 1 alert published to the alerts topic, got %v", events)
+	}
+	if want := "worker-stuck-1:" + string(state.FailureECCBurst); events[0].Key != want {
+		t.Fatalf("expected alert keyed %q, got %q", want, events[0].Key)
 	}
 	if events[0].Envelope.EventType != "aegis.cp.fsm_stuck_incident" {
 		t.Fatalf("unexpected event type: %s", events[0].Envelope.EventType)
@@ -181,8 +184,11 @@ func TestWatchdog_CorruptMarkerDetection(t *testing.T) {
 	}
 
 	events := pub.Events()
-	if len(events) != 1 || events[0].Topic != TopicCorruptFSMDLQ {
-		t.Fatalf("expected 1 alert published to DLQ topic, got %v", events)
+	if len(events) != 1 || events[0].Topic != TopicFSMAlerts {
+		t.Fatalf("expected 1 alert published to the alerts topic, got %v", events)
+	}
+	if events[0].Key != "worker-corrupt-1:ECCBurst" {
+		t.Fatalf("expected alert keyed worker-corrupt-1:ECCBurst, got %q", events[0].Key)
 	}
 	if events[0].Envelope.EventType != "aegis.cp.fsm_corrupt_marker" {
 		t.Fatalf("unexpected event type: %s", events[0].Envelope.EventType)

@@ -335,8 +335,9 @@ func RunResolve(ctx context.Context, store incident.Store, pub kafka.Publisher, 
 		"to_state", string(toState),
 	)
 
-	// Publish repair tombstone event to DLQ topic ONLY when fixing a corrupt FSM
-	if fixCorruptFSM && pub != nil {
+	// A repair (or a --force that cleared a marker) tombstones the FSM's record in the compacted DLQ,
+	// so it no longer shows as corrupt there, and leaves an audit record on the alerts topic.
+	if (fixCorruptFSM || marker != "") && pub != nil {
 		inc := state.Incident{
 			IncidentID:    incidentID,
 			WorkerID:      workerID,
@@ -344,15 +345,25 @@ func RunResolve(ctx context.Context, store incident.Store, pub kafka.Publisher, 
 			State:         toState,
 			CorrelationID: correlationID,
 		}
-		causationID := fmt.Sprintf("%s:%s", workerID, errorType)
-		env := kafka.NewEnvelope("aegis.cp.corrupt-fsm.repair", inc, "aegis-cli", causationID, map[string]any{
+		key := kafka.FSMKey(workerID, errorType)
+		env := kafka.NewEnvelope("aegis.cp.corrupt-fsm.repair", inc, "aegis-cli", key, map[string]any{
 			"action":          "resolve",
 			"fix_corrupt_fsm": fixCorruptFSM,
 			"force":           force,
 			"new_state":       string(toState),
 			"from_state":      string(fromState),
+			"evidence":        marker,
 		}, now)
-		_ = pub.Publish(ctx, incident.TopicCorruptFSMDLQ, env)
+		var errs []error
+		if err := pub.PublishTombstone(ctx, incident.TopicCorruptFSMDLQ, key); err != nil {
+			errs = append(errs, fmt.Errorf("tombstone on %s: %w", incident.TopicCorruptFSMDLQ, err))
+		}
+		if err := pub.PublishKeyed(ctx, incident.TopicFSMAlerts, key, env); err != nil {
+			errs = append(errs, fmt.Errorf("repair audit on %s: %w", incident.TopicFSMAlerts, err))
+		}
+		if len(errs) > 0 {
+			return fmt.Errorf("FSM repaired in etcd, but publishing to kafka failed: %w", errors.Join(errs...))
+		}
 	}
 
 	return nil

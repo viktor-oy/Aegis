@@ -1,13 +1,13 @@
 
 *****- Readme: common issues and troubleshooting guide. Also arrange rough-board
 
-****** - fix TopicCorruptFSMDLQ generation duplication in watchdog for a single instance (Watchdog repeatedly publishes the same stuck incident to DLQ because it never modifies/deletes the Redis state). Solution: advance the FSM state to a terminal STUCK_FAILED(the FSM redis marker does not use TTL, this state gives it a timeout semantics) state, or write an "alerted" marker to Redis to skip subsequent loops.
+****** - fix stuck-alert duplication in watchdog for a single instance (Watchdog re-publishes the same stuck incident to aegis.cp.fsm.alerts (TopicFSMAlerts) on every scan because it never modifies/deletes the Etcd state; DELIVERED/DELIVERY_FAILED count as stuck too, see the watchdog item under "Behaviour the README used to claim"). Solution: advance the FSM state to a terminal STUCK_FAILED(the FSM etcd state does not use TTL, this state gives it a timeout semantics) state, or write an "alerted" marker to Etcd to skip subsequent loops.
   > [!IMPORTANT]
   > **Impl Plan Summary for STUCK_FAILED & DLQ Replay:**
   > 1. Introduce `state.WorkerStuckFailed` ("STUCK_FAILED") constant.
   > 2. Update `manager.go` `ValidTransition` to allow any active intermediate state to transition to `STUCK_FAILED`, and allow `STUCK_FAILED` -> `RESOLVED`.
   > 3. Update `ValidTransition` to explicitly allow `WorkerDeliveryFailed` -> `WorkerDelivered` to support SRE DLQ event replays without corrupting the FSM.
-  > 4. In `watchdog.go` `InspectOnce`, when an incident exceeds the threshold, actively transition the FSM state in Redis to `STUCK_FAILED`.
+  > 4. In `watchdog.go` `InspectOnce`, when an incident exceeds the threshold, actively transition the FSM state in Etcd to `STUCK_FAILED`.
 
 ****** - Feature: Resolved/Healthy fsm marker GC. Maybe watchdog scan can handle(with acquireFSMLock) this. Note that FSM corrupt marker does not need to GC because it will be deleted by aegiscli, just ensure --force(without --fix-corrupt-fsm) will fail if there is FSM corrupt marker
 
@@ -210,7 +210,6 @@ CLASSIFY
   - SRE replay of aegis.report.generated to regenerate/redeliver a report: sinks answer duplicate_skipped and the CP marks a DELIVERED FSM corrupt
   - aegis.report.delivery.retry and aegis.report.delivery.requested are declared but nothing uses them (sink retries in-process)
   - composer: json.loads sits outside the try, a malformed message kills the consumer -> /health 503 -> restart -> same message (crash loop). LLM errors retry the same message every 5s forever, blocks the partition
-  - aegis.cp.corrupt-fsm.dlq: keyed by worker_id (README said worker_id:error_type), 4 record types share it (illegal transition, stuck alert, marker alert, repair audit), and a repair sends no null-value tombstone. Compaction keeps one record per worker, so the repair audit or the original corrupt event gets wiped by the next alert. Idea: keep this topic for corrupt records only, keyed worker_id:error_type, tombstone on repair; alerts + audits go to a delete-policy topic
   - metrics exporter: the aegis_fsm_* names are only a `metric` field on log lines, nothing exports counters
   - helm: heartbeat expiry 30s vs agent interval 15s (2x, README says >= 3x). Template fallbacks for the watchdog env (20/10/5) disagree with values.yaml (900/1020/120)
   - prompt overrides through the chart: AEGIS_COMPOSER_*_PROMPT hard-coded to "", no volume for the prompts dir

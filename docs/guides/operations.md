@@ -29,10 +29,12 @@ This compiles the binary into `bin/aegis` (if it doesn't already exist) and runs
 make cli ARGS="resolve <worker_id> <error_type>"
 
 # Fix corrupt FSM: needs a DLQ marker (or --force). Clears it, resets the FSM to HEALTHY without
-# validating the transition, and publishes an aegis.cp.corrupt-fsm.repair audit event.
+# validating the transition, tombstones the FSM on aegis.cp.corrupt-fsm.dlq and publishes an
+# aegis.cp.corrupt-fsm.repair audit event to aegis.cp.fsm.alerts.
 make cli ARGS="resolve <worker_id> <error_type> --fix-corrupt-fsm"
 
 # Force: skips the transition check and the DLQ marker refusal, writes RESOLVED. Asks [y/N] first.
+# If it clears a marker, the tombstone and the audit event go out too.
 make cli ARGS="resolve <worker_id> <error_type> --force"
 
 # Force a specific state (--state needs --force)
@@ -59,7 +61,9 @@ make cli-dev ARGS="resolve <worker_id> <error_type> --force"
 ```
 
 #### Engineering Judgement: Why Publish Repair Audit Events?
-When `--fix-corrupt-fsm` (or `--fix-all`) repairs a corrupt FSM, the CLI also publishes an audit event to `aegis.cp.corrupt-fsm.dlq` (`event_type: "aegis.cp.corrupt-fsm.repair"`). Anything watching that topic sees the operator step in, without polling Etcd. A plain `resolve` or `--force` doesn't publish one.
+On every repair (`--fix-corrupt-fsm` or `--fix-all`), and whenever `--force` clears a DLQ marker, the CLI does two things on Kafka. It tombstones the FSM's record on `aegis.cp.corrupt-fsm.dlq`, so that topic stops listing it as corrupt. And it publishes an audit event (`event_type: "aegis.cp.corrupt-fsm.repair"`, with the cleared marker as `evidence`) to `aegis.cp.fsm.alerts`, so anything watching sees the operator step in without polling Etcd. The audit can't live on the compacted topic: the tombstone would delete it. A plain `resolve` with no marker publishes nothing.
+
+If either publish fails the CLI exits non-zero with `FSM repaired in etcd, but publishing to kafka failed`. The Etcd repair has already happened (Etcd is what the CP reads), so the error is only telling you the Kafka side is missing.
 
 ### How-To: Configuring & Monitoring the Indefinite State Watchdog
 Every Control Plane runs a background Watchdog that scans the FSM states it owns in Etcd every `AEGIS_FSM_WATCHDOG_INTERVAL_SECONDS`, looking for stuck incidents, corrupt DLQ markers and deferred events about to expire. (Why each CP only scans what it owns: [Watchdog Sharding](architecture.md#watchdog-sharding).)
@@ -75,36 +79,36 @@ export AEGIS_FSM_DEFERRAL_TTL_SECONDS=1020
 export AEGIS_FSM_DEFERRAL_TOLERANCE_SECONDS=120
 ```
 
-- **Stuck Incident Detection**: If an FSM sits in any state other than `HEALTHY` or `RESOLVED` (so `DELIVERED` and `DELIVERY_FAILED` count too, until someone resolves them) for longer than `AEGIS_FSM_WATCHDOG_STUCK_THRESHOLD_SECONDS` (15m), the Watchdog logs a warning (`metric: "aegis_fsm_stuck_incident"`) and publishes an `aegis.cp.fsm_stuck_incident` alert to `aegis.cp.corrupt-fsm.dlq`.
+- **Stuck Incident Detection**: If an FSM sits in any state other than `HEALTHY` or `RESOLVED` (so `DELIVERED` and `DELIVERY_FAILED` count too, until someone resolves them) for longer than `AEGIS_FSM_WATCHDOG_STUCK_THRESHOLD_SECONDS` (15m), the Watchdog logs a warning (`metric: "aegis_fsm_stuck_incident"`) and publishes an `aegis.cp.fsm_stuck_incident` alert to `aegis.cp.fsm.alerts`.
 
 #### Engineering Judgement: Purpose of "aegis_fsm_stuck_incident"
 The point of `aegis_fsm_stuck_incident` is to surface hidden pipeline failures and split-brain scenarios early. A stuck incident usually indicates that a downstream asynchronous dependency (like the AI Composer, SMTP Sink, or a Kafka broker) silently dropped an event or timed out, or that a network partition caused the control-plane to lose track of the incident. Alerting on it gives SREs the exact `worker_id` and `error_type` needed to manually investigate the downstream systems or use `aegis-cli resolve` to unblock the state.
 
-**The Watchdog re-publishes this alert to the Kafka DLQ topic** (`aegis.cp.corrupt-fsm.dlq`) on every scan for as long as the incident stays stuck, so it never goes quiet. SREs can inspect these alerts using Kafka UI tools (like `topicctl`, Redpanda Console, or AKHQ) to filter and trace exactly which state transitions are failing.
-- **Corrupt Marker Alerting**: For every DLQ marker in Etcd, the Watchdog logs `metric: "aegis_fsm_corrupt_marker_detected"` and publishes an `aegis.cp.fsm_corrupt_marker` alert, on every scan.
+**The Watchdog re-publishes this alert** to `aegis.cp.fsm.alerts` on every scan for as long as the incident stays stuck, so it never goes quiet. SREs can inspect these alerts using Kafka UI tools (like `topicctl`, Redpanda Console, or AKHQ) to filter and trace exactly which state transitions are failing.
+- **Corrupt Marker Alerting**: For every DLQ marker in Etcd, the Watchdog logs `metric: "aegis_fsm_corrupt_marker_detected"` and publishes an `aegis.cp.fsm_corrupt_marker` alert to `aegis.cp.fsm.alerts`, on every scan.
 - **Expiring Deferrals**: A deferred event with less than `AEGIS_FSM_DEFERRAL_TOLERANCE_SECONDS` left on its lease means `REPORT_GENERATED` never came. The Watchdog marks that FSM corrupt and deletes the stale deferral.
 - **No-Auto-Resolve Policy**: The Watchdog never resolves an incident or clears a marker; that's a human call, and it keeps root causes visible. The one thing it writes is a corrupt marker for an expiring deferral.
 
 ## DLQ Log Compaction Semantics
 
-`aegis.cp.corrupt-fsm.dlq` is the one compacted topic (`cleanup.policy: compact`). The rest, `aegis.report.delivery.dlq` included, are time-retained (`cleanup.policy: delete`). Its records are described in [kafka.md](../api/kafka.md#aegiscpcorrupt-fsmdlq).
+`aegis.cp.corrupt-fsm.dlq` is the one compacted topic (`cleanup.policy: compact`). The rest, `aegis.report.delivery.dlq` and `aegis.cp.fsm.alerts` included, are time-retained (`cleanup.policy: delete`). Its records are described in [kafka.md](../api/kafka.md#aegiscpcorrupt-fsmdlq).
 
 ### 1. Clean Section vs. Dirty Section
 In compacted Kafka topics, log storage is logically divided across underlying closed segment files for each partition:
-- **Clean Section**: Comprises the oldest closed segment files where the log cleaner has already scanned and merged records, retaining only the latest value for each distinct message key. Our producer keys every message by `worker_id`.
+- **Clean Section**: Comprises the oldest closed segment files where the log cleaner has already scanned and merged records, retaining only the latest value for each distinct message key. This topic is keyed `<worker_id>:<error_type>`, one key per FSM.
 - **Dirty Section**: Comprises newer closed segment files containing uncompacted records awaiting cleaner processing.
 
 ```text
 [Oldest Segments: Clean Section (Unique Keys)] | [Newer Segments: Dirty Section (Uncompacted)] | [Active Segment]
 ```
 
-Four kinds of record land on this topic, all keyed by `worker_id`: the `aegis.cp.fsm_illegal_transition` alert from a rejected transition, the Watchdog's `aegis.cp.fsm_stuck_incident` and `aegis.cp.fsm_corrupt_marker` alerts (re-sent every scan), and the `aegis.cp.corrupt-fsm.repair` audit event from `aegis-cli`. Once compacted, the topic holds the latest of these per worker.
+Only corrupt-FSM records (`aegis.cp.fsm_illegal_transition`) land here. When `aegis-cli` clears the marker it sends a tombstone for the same key, so once compacted (and `delete.retention.ms` later) the topic holds exactly the FSMs that are still corrupt. Sharing it with the Watchdog alerts or the repair audit would let the next stuck alert compact away a corrupt record (or the audit), which is why those go to `aegis.cp.fsm.alerts`.
 
 #### Engineering Judgement: Compaction Tuning
 We configure custom compaction thresholds on `aegis.cp.corrupt-fsm.dlq` in `infra/kafka/topics.yaml`:
 - `segment.ms: "60000"` and `min.compaction.lag.ms: "0"`: segments roll every minute and can be compacted straight away.
-- `min.cleanable.dirty.ratio: "0.01"`: Triggers the background Kafka log cleaner as soon as 1% of closed segment log data is dirty. Operators inspecting the topic see a small, current view per worker instead of scanning historical noise.
-- `delete.retention.ms: "60000"`: how long the cleaner keeps a tombstone (a null-value record) before removing it, at least 60s. Aegis itself doesn't publish null-value records; the `aegis-cli` repair event is an ordinary record.
+- `min.cleanable.dirty.ratio: "0.01"`: Triggers the background Kafka log cleaner as soon as 1% of closed segment log data is dirty. Operators inspecting the topic see a small, current view per FSM instead of scanning historical noise.
+- `delete.retention.ms: "60000"`: how long the cleaner keeps a tombstone (the null-value record `aegis-cli` sends on repair) before removing it, at least 60s. A consumer that falls further behind than that can miss the delete, so it should rebuild its view from the start of the topic rather than trust an old one.
 
 ## Logs
 

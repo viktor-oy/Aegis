@@ -19,7 +19,8 @@ const (
 	TopicDiagnosticsRequested  = "aegis.diagnostics.requested"
 	TopicDiagnosticsCollected  = "aegis.diagnostics.collected"
 	TopicReportRequested       = "aegis.report.requested"
-	TopicCorruptFSMDLQ         = "aegis.cp.corrupt-fsm.dlq"
+	TopicCorruptFSMDLQ         = "aegis.cp.corrupt-fsm.dlq" // compacted, one record per corrupt FSM
+	TopicFSMAlerts             = "aegis.cp.fsm.alerts"
 	defaultIncidentLockTTL     = 10 * time.Minute
 	defaultIncidentBucketWidth = time.Minute
 )

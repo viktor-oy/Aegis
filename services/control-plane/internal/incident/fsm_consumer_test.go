@@ -149,6 +149,9 @@ func TestFSMConsumer_IllegalTransitionToDLQ(t *testing.T) {
 	if len(events) != 1 || events[0].Topic != TopicCorruptFSMDLQ {
 		t.Fatalf("expected 1 event published to DLQ, got %v", events)
 	}
+	if want := "worker-4:" + string(state.FailureECCBurst); events[0].Key != want {
+		t.Fatalf("expected DLQ record keyed %q, got %q", want, events[0].Key)
+	}
 }
 
 func TestFSMConsumer_CorruptMarkerRejectsValidTransitions(t *testing.T) {

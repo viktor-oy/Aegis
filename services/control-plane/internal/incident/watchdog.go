@@ -119,11 +119,15 @@ func (w *Watchdog) InspectOnce(ctx context.Context, now time.Time) (int, int, er
 					State:         state.WorkerHealthState(st.CurrentState),
 					CorrelationID: st.CorrelationID,
 				}
-				env := kafka.NewEnvelope("aegis.cp.fsm_stuck_incident", inc, w.producer, fmt.Sprintf("%s:%s", st.WorkerID, st.ErrorType), map[string]any{
+				key := kafka.FSMKey(st.WorkerID, st.ErrorType)
+				env := kafka.NewEnvelope("aegis.cp.fsm_stuck_incident", inc, w.producer, key, map[string]any{
 					"stuck_duration_seconds": int(elapsed.Seconds()),
 					"metric":                 "aegis_fsm_stuck_incident",
 				}, now)
-				_ = w.publisher.Publish(ctx, TopicCorruptFSMDLQ, env)
+				if err := w.publisher.PublishKeyed(ctx, TopicFSMAlerts, key, env); err != nil {
+					slog.Warn("failed to publish stuck incident alert", "component", "WATCHDOG", "event", "ALERT_PUBLISH_ERR",
+						"worker_id", st.WorkerID, "error_type", st.ErrorType, "error", err)
+				}
 			}
 		}
 	}
@@ -136,8 +140,10 @@ func (w *Watchdog) InspectOnce(ctx context.Context, now time.Time) (int, int, er
 	for _, m := range markers {
 		parts := strings.Split(m, ":")
 		workerID := "unknown"
+		key := m
 		if len(parts) >= 7 {
 			workerID = parts[5] // format: aegis:cp:state:dlq:corrupt:<workerID>:<errorType>
+			key = kafka.FSMKey(workerID, parts[6])
 			if ring != nil {
 				owner, ok := ring.Owner(workerID)
 				if ok && owner.ID != w.cpID {
@@ -162,7 +168,10 @@ func (w *Watchdog) InspectOnce(ctx context.Context, now time.Time) (int, int, er
 				"marker": m,
 				"metric": "aegis_fsm_corrupt_marker_detected",
 			}, now)
-			_ = w.publisher.Publish(ctx, TopicCorruptFSMDLQ, env)
+			if err := w.publisher.PublishKeyed(ctx, TopicFSMAlerts, key, env); err != nil {
+				slog.Warn("failed to publish corrupt marker alert", "component", "WATCHDOG", "event", "ALERT_PUBLISH_ERR",
+					"marker", m, "error", err)
+			}
 		}
 	}
 

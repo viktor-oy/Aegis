@@ -273,8 +273,8 @@ func TestIntegration_Incident_StuckFSM_WatchdogAlert(t *testing.T) {
 	incidentID := fmt.Sprintf("inc-%d", time.Now().UnixNano())
 	errType := state.FailureSynthetic
 
-	testutils.LogInfo(t, "📖 Starting Kafka readers for DLQ topic...")
-	foundCh := waitForDLQEvent(incident.TopicCorruptFSMDLQ, func(env state.EventEnvelope) bool {
+	testutils.LogInfo(t, "📖 Starting Kafka readers for the alerts topic...")
+	foundCh := waitForDLQEvent(incident.TopicFSMAlerts, func(env state.EventEnvelope) bool {
 		return env.WorkerID == workerID && env.EventType == "aegis.cp.fsm_stuck_incident"
 	})
 
@@ -323,8 +323,8 @@ func TestIntegration_Incident_CorruptFSM_WatchdogAlert_And_Sharding(t *testing.T
 	expectedProducer := state.CreateProducerRef("cp-a")
 	errType := string(state.FailureSynthetic)
 
-	testutils.LogInfo(t, "📖 Starting Kafka readers for DLQ topic...")
-	foundCh := waitForDLQEvent(incident.TopicCorruptFSMDLQ, func(env state.EventEnvelope) bool {
+	testutils.LogInfo(t, "📖 Starting Kafka readers for the alerts topic...")
+	foundCh := waitForDLQEvent(incident.TopicFSMAlerts, func(env state.EventEnvelope) bool {
 		return (env.WorkerID == workerID || strings.Contains(env.CausationID, workerID)) && env.EventType == "aegis.cp.fsm_corrupt_marker"
 	})
 
