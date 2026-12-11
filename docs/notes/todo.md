@@ -199,28 +199,28 @@ CLASSIFY
   - pod-level `podSecurityContext` on the Aegis workloads (only container-level is set)
 
 - [ ] Behaviour the README used to claim, not built yet (the docs now say what the code does):
-  - FSM consumer skips an event when the FSM lock is busy and still commits the offset, so the event is lost (fsm_consumer.go:117,229, there's a TODO). README said consumers block until the state is persisted
+  - FSM consumer drops an event when the FSM lock is busy: it returns nil (incident/fsm_consumer.go:116-119 for report.generated, :226-231 for delivery status, the TODO at :227), so the loop in control-plane/main.go:356-367 commits the offset and the event is gone. report.generated and delivery.status are separate consumers racing for the same 5s lock, so a fast sink can hit this in a normal run, and the FSM sits in DELIVERY_IN_PROGRESS until someone resolves it. Fix: return a lock-busy error so the 5s retry kicks in without a commit. Cost: if a CP dies holding the manager's 10m lock lease, that topic waits up to 10m
   - malformed JSON on an FSM topic is retried every 5s forever, stalls the partition
   - detection returns the first matching rule per sample, so a concurrent fault (e.g. ecc_burst during a sustained gpu_overheat) only shows up once the first one stops matching. README said they run independently
   - only an early DELIVERED is deferred. An early DELIVERY_FAILED (aegis.report.delivery.dlq) while REPORT_REQUESTED corrupts the FSM
   - deferral expiry: AEGIS_FSM_DEFERRAL_TOLERANCE_SECONDS (120) < watchdog interval (300), so a deferral can expire between two scans and never get flagged
-  - watchdog counts DELIVERED/DELIVERY_FAILED as stuck, so every finished incident re-alerts each scan until someone resolves it (see the STUCK_FAILED item at the top)
+  - watchdog counts DELIVERED/DELIVERY_FAILED as stuck: it only skips RESOLVED and HEALTHY (incident/watchdog.go:89), so every finished incident past the threshold gets an fsm_stuck_incident alert on every scan until someone resolves it. The STUCK_FAILED plan at the top doesn't cover this on its own (it would move a delivered incident to STUCK_FAILED); these two states need skipping, or a separate "waiting for resolve" reminder
   - aegis-cli writes etcd without the FSM lock, can race the FSM consumer
-  - sink idempotency: `seen` is per pod, in memory, and set before the status is published. If the status publish fails the retry gets duplicate_skipped, no status ever goes out and the FSM sits in DELIVERY_IN_PROGRESS. A restarted pod delivers again (file sink writes a new file)
+  - sink idempotency (sink/internal/delivery/delivery.go): `seen` is set at :62, before the status is published at :97. If that publish fails, the retry loop (sink/main.go:174-182) gets duplicate_skipped with a nil error and commits, so no status ever goes out and the FSM sits in DELIVERY_IN_PROGRESS. `seen` is also per pod and in memory, so a restarted pod (or another one after a rebalance) delivers the same report again: a second file, a second email. Fix: keep the result per incident and re-publish it on a duplicate instead of skipping. The cross-pod/restart part is the "should sink delivery.Worker.seen map be replaced with redis?" and "enforce file/email sink idempotency" items
   - SRE replay of aegis.report.generated to regenerate/redeliver a report: sinks answer duplicate_skipped and the CP marks a DELIVERED FSM corrupt
   - aegis.report.delivery.retry and aegis.report.delivery.requested are declared but nothing uses them (sink retries in-process)
-  - composer: json.loads sits outside the try, a malformed message kills the consumer -> /health 503 -> restart -> same message (crash loop). LLM errors retry the same message every 5s forever, blocks the partition
+  - composer crash loop (services/composer/kafka_app.py): json.loads at :66 sits outside the inner try, and the outer try only has a finally (:108-110), so a malformed message ends the consumer task -> /health 503 (api.py:54-60) -> restart -> same uncommitted message. Separately, LLM or publish errors retry the same message every 5s with no limit (:76-107), which blocks the partition. Fix: parse inside the try and commit (log it, maybe DLQ it) a malformed message; give the retry a backoff and a give-up path
   - metrics exporter: the aegis_fsm_* names are only a `metric` field on log lines, nothing exports counters
   - helm: heartbeat expiry 30s vs agent interval 15s (2x, README says >= 3x). Template fallbacks for the watchdog env (20/10/5) disagree with values.yaml (900/1020/120)
   - prompt overrides through the chart: AEGIS_COMPOSER_*_PROMPT hard-coded to "", no volume for the prompts dir
   - AEGIS_REDACTION_KEY: chart only wires the Secret when agent.redactionKeySecret.name is set, nothing sets it, so every pod gets a random key
   - email: only artifact lines are capped at 512 bytes, LLM prose isn't, and the body isn't QP-encoded (SMTP 998-char line limit)
   - creating the test cluster runs `pkill tilt` and clear-tilt-ports kills every resilient-port-forward.sh, so both take down a running dev session
-  - published helm repo (README had `helm repo add aegis https://charts.aegis.io`). Chart image defaults are also `aegis-*:latest`
+  - published helm repo (README had `helm repo add aegis https://charts.aegis.io`)
+  - chart image defaults are `aegis-*:latest` (helm values.yaml:8,57,91,121,207), values-staging.yaml sets the same and the prod overlay doesn't override them, so a prod render ships `:latest`. Breaks the pin rule (agents.md:31, "never use latest"). Harmless under Tilt, it swaps in the images it builds
   - minikube / k3d support, it's Kind only
   - vLLM / KServe as tested backends, only Ollama is deployed (vLLM is just a fallback URL in llm_client.py)
   - e2e and chaos suites (tests/e2e, tests/chaos) and whatever was meant to write reports/integration and reports/chaos
-  - Tiltfile.infra comment still says OLLAMA_MODEL picks the model, it's only the image build arg (pod uses helm llm.model)
 
 - tmp folder usage scoped
 - ensure intg log prints are properly ordered

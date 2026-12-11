@@ -24,9 +24,10 @@ infra_ports = {
     'mailpit': [str(raw_ports['mailpit_smtp']) + ":1025", str(raw_ports['mailpit_http']) + ":8025"]
 }
 
-# Build the AI Server — model is parameterized via OLLAMA_MODEL env var / build arg (default: qwen2.5:0.5b).
-# Can be overridden via environment variable (e.g. `OLLAMA_MODEL=llama3.2:1b tilt up`) or by manually editing this file.
-# On Apple Silicon, Ollama automatically uses Metal GPU acceleration.
+# Build the AI Server. OLLAMA_MODEL here only sets the image's build arg (its default model) and the tag;
+# the pod gets OLLAMA_MODEL from helm llm.model, so that's what gets pulled and served. To change the
+# model, set llm.model and composer.llmModel in the helm values (values-local.yaml for local runs).
+# It runs on CPU: inside kind on a Mac there's no Metal (or any GPU) passthrough.
 #
 # Uses custom_build with a fixed tag to avoid Tilt's per-session hash churn.
 # the tag has a checksum of the Dockerfile and entrypoint, so a stale image is never reused
@@ -63,7 +64,7 @@ local_resource(
 watch_file('infra/kustomize')
 watch_file('infra/helm')
 
-# Apply all Kustomize base infra resources (Kafka, Etcd, PostgreSQL, LLM))
+# Apply all Kustomize base infra resources (Kafka, Etcd, Mailpit, LLM)
 default_overlay = 'infra/kustomize/overlays/' + aegis_env if aegis_env in ['local', 'intg-test'] else 'infra/kustomize/overlays/local'
 kustomize_dir = os.getenv('AEGIS_KUSTOMIZE_OVERLAY', default_overlay)
 watch_file(kustomize_dir)
