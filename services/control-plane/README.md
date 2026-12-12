@@ -50,7 +50,8 @@ Required: `AEGIS_CP_ID`, `AEGIS_CP_ADDRESS` (what other CPs hand out as the redi
 `AEGIS_FSM_GROUP_ID` (`aegis-cp-fsm-group`) and `AEGIS_GRPC_MAX_MSG_SIZE` (in bytes, for accepting
 large diagnostic payloads). Then:
 
-- **`AEGIS_DEBUG`**: (Control Plane, Sink, Composer, Agent) Set to `true` to enable verbose `DEBUG` level structured logging; the Control Plane also takes `1`. Default is `false`.
+- **`AEGIS_DEBUG`**: (Control Plane, Sink, Composer, Agent) Set to `true` to enable verbose `DEBUG` level structured logging; the Control Plane also takes `1`. Default is `false`. With `true` (not `1`) the Control Plane also turns on gRPC server reflection.
+- **`AEGIS_TRACE_FILE`**: (Control Plane) If set, the process writes a Go execution trace (`runtime/trace`) to that path until it exits. Unset by default.
 - **`AEGIS_INCIDENT_ID_TUMBLING_WINDOW`**: (Control Plane) Defines the size of the tumbling time window for deterministic incident deduplication (e.g. `1m`, `5s`). Default is `1m`.
 - **`AEGIS_QUEUE_SIZE`**: (Control Plane) Size of the telemetry queue in front of the ingest workers. Default is `256` (zero or a negative value gives 64).
 - **`AEGIS_HEARTBEAT_EXPIRY_SECONDS`**: (Control Plane) Default is `15`. CP expiry seconds must be far greater than the agent's interval (`AEGIS_HEARTBEAT_INTERVAL_SECONDS`, default `5`) to accommodate various delays (e.g., network latency, compute delays, and agent pod/container(a DaemonSet) restarts by the Kubernetes cluster manager) in order to avoid a `missed_heartbeat` incident storm. The Helm values ship `30` against an agent interval of `15`.

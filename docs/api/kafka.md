@@ -17,11 +17,11 @@ on `aegis.report.delivery.status` and `aegis.report.delivery.dlq`:
   "event_type":     "<string>",
   "incident_id":    "<inc_sha256[:24]>",
   "worker_id":      "<string>",
-  "producer":       "<service-name>/<instance-id>",
+  "producer":       "<service-name>[/<instance-id>]",
   "timestamp":      "<RFC3339-UTC>",
   "schema_version": "aegis.events.v1",
   "correlation_id": "<string>",
-  "causation_id":   "<event_id-of-parent | empty>",
+  "causation_id":   "<worker_id>:<failure_type> | <source event_id>",
   "payload":        { ... }
 }
 ```
@@ -29,14 +29,14 @@ on `aegis.report.delivery.status` and `aegis.report.delivery.dlq`:
 | Field | Description |
 |-------|-------------|
 | `event_id` | Random 128-bit hex string; unique per publication. Not used as primary identity. |
-| `event_type` | Mirrors the topic name (e.g. `aegis.incident.detected`). |
+| `event_type` | Usually the topic name (e.g. `aegis.incident.detected`). The two `aegis.cp.*` FSM topics carry several types each, listed under the topic. |
 | `incident_id` | Deterministic: `inc_` + first 24 hex chars of `SHA256(worker_id | failure_type | time_bucket)`. |
 | `worker_id` | Stable worker identifier from the GPU Agent. |
-| `producer` | Publishing service plus replica ID. |
+| `producer` | `aegis-control-plane/<cp_id>` from the CP; `aegis-composer` and `aegis-cli` have no instance part. |
 | `timestamp` | UTC time of publication. |
 | `schema_version` | Always `aegis.events.v1` for the current schema. |
 | `correlation_id` | End-to-end trace identifier propagated from gRPC through sinks. |
-| `causation_id` | `event_id` of the event that triggered this one; empty for the root event. |
+| `causation_id` | Not always a parent `event_id`. The CP's incident events carry `<worker_id>:<failure_type>` (the FSM key). The Composer sets it to the `event_id` of the `aegis.report.requested` it answered, so the CP can't use it to find the FSM and looks the incident up instead. The `aegis.cp.*` topics are described per topic below. |
 | `payload` | Event-specific body described per topic below. |
 
 ---
@@ -65,7 +65,8 @@ and transitions the worker to `SUSPECTED`.
 ```
 
 `node_id` and `gpu` are what a Kubernetes controller needs to cordon the node or taint the GPU.
-`gpu` is `null` for worker-level failures (missed heartbeat, model server, synthetic). This
+`gpu` is `null` for worker-level failures (missed heartbeat, model server, latency spike,
+synthetic). This
 event carries no artifacts on purpose: it is the alerting event and stays small.
 
 ---
@@ -75,8 +76,9 @@ event carries no artifacts on purpose: it is the alerting event and stays small.
 **Published by**: Go Control Plane  
 **Partitions**: 12 | **Retention**: 7 days
 
-Emitted immediately after `aegis.incident.detected`. Signals that the CP has
-called (or is about to call) `TriggerDiagnostics` on the agent.
+Emitted immediately after `aegis.incident.detected`, right before the CP calls
+`TriggerDiagnostics`. For now that's a stub inside the CP; the agent doesn't serve it yet
+(see [grpc.md](grpc.md#agentdiagnostics)).
 
 **Payload**:
 ```json
@@ -146,8 +148,8 @@ generate a Markdown incident report.
 }
 ```
 
-Optional field `engineer_guidance` (string) may be merged in by an engineer
-before the Composer picks up the event.
+The Composer puts every payload field except `artifacts` into the prompt as JSON; the artifacts
+go into its GPU context block instead.
 
 ---
 
@@ -283,11 +285,15 @@ for marker alerts, where it's the Etcd marker key.
 | Value | Detection trigger |
 |-------|-------------------|
 | `missed_heartbeat` | Heartbeat deadline expired in the CP min-heap |
-| `gpu_overheat` | Temperature ≥ 85 °C sustained across ≥ 3 samples |
-| `vram_pressure` | VRAM ratio ≥ 92% sustained across ≥ 3 samples |
-| `ecc_burst` | ECC error count delta ≥ 8 within the window |
-| `model_unhealthy` | `model_server_healthy == false` on any single sample |
-| `latency_spike` | P99 latency ≥ 2500 ms sustained across ≥ 3 samples |
 | `synthetic_failure` | `synthetic_failure` field non-empty and not `"normal"` |
+| `gpu_lost` | A GPU fell off the bus (`health: LOST`) |
+| `silent_data_corruption` | A DCGM integrity code failed twice in a row on one GPU, or once with corroborating evidence |
+| `model_unhealthy` | `model_server_healthy == false` on any single sample |
+| `gpu_overheat` | ≥ 85 °C on the same GPU for 3 samples |
+| `vram_pressure` | ≥ 92% VRAM on the same GPU for 3 samples |
+| `ecc_burst` | +8 uncorrected ECC errors on one GPU within the window |
+| `latency_spike` | `inference_latency_ms` ≥ 2500 for 3 samples |
 
-See [`docs/api/grpc.md`](grpc.md) for the telemetry fields that drive these rules.
+The order the rules run in, and the SDC evidence, are in the
+[control plane README](../../services/control-plane/README.md#failure-rules). See
+[`docs/api/grpc.md`](grpc.md) for the telemetry fields that drive these rules.

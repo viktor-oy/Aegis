@@ -19,7 +19,7 @@ every 5s.
 - `AEGIS_KAFKA_BROKERS` (default `localhost:9092`), `AEGIS_KAFKA_GROUP_ID` (default `aegis-sink-workers`).
 - **File Sink Config**: `AEGIS_FILE_SINK_ENABLED`, `AEGIS_FILE_SINK_PATH` (default `/tmp/aegis-reports`).
 - **Email Sink Config**: `AEGIS_EMAIL_SINK_ENABLED`, `AEGIS_SMTP_HOST`, `AEGIS_SMTP_PORT`, `AEGIS_SMTP_USER`, `AEGIS_SMTP_PASS`, `AEGIS_SMTP_TO`, `AEGIS_SMTP_FROM`.
-- `AEGIS_HTTP_PORT` (health endpoint), `AEGIS_DEBUG` (`true` for debug logs).
+- `AEGIS_DEBUG` (`true` for debug logs). It also starts a debug HTTP server on `AEGIS_HTTP_PORT` (default `8081`): `/docs`, `/openapi.yaml` and `POST /test-delivery`, which pushes a report straight through the sinks. There's no health endpoint, so no probes either.
 
 Locally both sinks are on and the email goes to Mailpit (web UI on `localhost:38025`).
 

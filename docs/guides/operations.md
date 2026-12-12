@@ -118,6 +118,6 @@ Every service logs to stdout in one format, through the shared loggers (`service
 YYYY-MM-DD HH:MM:SS.mmm [LEVEL] [instance_id] [COMPONENT] [EVENT] | msg="..." key="value"
 ```
 
-`LOG_FORMAT=json` gives one JSON object per line instead. We pass correlation IDs across gRPC, Kafka, Composer, the Sinks, and even CP owner redirects so you never lose the thread.
+`LOG_FORMAT=json` gives one JSON object per line instead. We pass correlation IDs across gRPC, Kafka, Composer, the Sinks, and even CP owner redirects. The exception is a `missed_heartbeat` incident: there's no sample to take the ID from, so the CP starts a new one (`corr-sys-<nanos>`).
 
 There's no metrics exporter. The names you'd alert on (`aegis_fsm_illegal_transitions_total`, `aegis_fsm_stuck_incident`, `aegis_fsm_corrupt_marker_detected`) are a `metric` field on the matching log lines.

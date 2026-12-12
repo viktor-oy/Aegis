@@ -62,9 +62,11 @@ Local Kind validates the same cloud-style manifests we'd ship. Don't add Docker 
 > [!NOTE]
 > **Tiltfile Context Overrides & Port Collision Avoidance**
 > Running multiple Kind clusters simultaneously (e.g. leaving a `dev` cluster running while executing `make test-intg` or `make scenario`) easily leads to localhost port collisions. To prevent this, the `AEGIS_ENV` variable switches internal port-forwarding maps between `local`, `intg-test`, and `scenario` modes. The specific port sets mapped to your host are:
-> - **local** (`make dev-up`): Kafka (30090-30092), Etcd (36379), LLM (31434), Mailpit (30250)
-> - **intg-test** (`make test-intg`): Kafka (30094-30096), Etcd (36380), LLM (31435), Mailpit (30251)
-> - **scenario** (`make scenario`): Kafka (30098-30100), Etcd (36381), LLM (31436), Mailpit (30252)
+> - **local** (`make dev-up`): Tilt (10350), Kafka (bootstrap 39092, brokers 30090-30092), Etcd (36379), LLM (31434), Mailpit (SMTP 30250, web 38025)
+> - **intg-test** (`make test-intg`): Tilt (10352), Kafka (bootstrap 39093, brokers 30094-30096), Etcd (36380), LLM (31435), Mailpit (SMTP 30251, web 38026)
+> - **scenario** (`make scenario`): Tilt (10354), Kafka (bootstrap 39094, brokers 30098-30100), Etcd (36381), LLM (31436), Mailpit (SMTP 30252, web 38027)
+>
+> They're all in `scripts/ports.json`, which `aegis-cli` reads too.
 > 
 > The `AEGIS_KUSTOMIZE_OVERLAY` env variable pairs with this to ensure the correct overlay is rendered (by default `infra/kustomize/overlays/intg-test` when `AEGIS_ENV=intg-test`, `infra/kustomize/overlays/local` otherwise).
 

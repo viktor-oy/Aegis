@@ -73,9 +73,9 @@ CP through `AgentTelemetry.artifacts` in the meantime.
 |-----|---------|----------|------|
 | `TriggerDiagnostics` | `DiagnosticRequest` | `DiagnosticBundle` | Unary |
 
-**Note**: If the agent is unreachable, the CP degrades gracefully — it
-synthesises a partial `DiagnosticBundle` with `diagnostic_status: "unavailable"`
-and continues the incident flow using the last known telemetry window.
+**Note**: for now the CP's local stub answers with a `partial` bundle. If the call
+fails, the incident manager builds an `unavailable` bundle instead ("agent
+unreachable; using last known telemetry window") and the incident carries on.
 
 ---
 
@@ -200,7 +200,8 @@ Returned by `SubmitDiagnostics`.
 
 ## Connection Notes
 
-- Agents discover CP addresses via bootstrap URLs (e.g. `AEGIS_CP_ADDRESS`).
+- Agents find a CP through their bootstrap list (`AEGIS_CP_BOOTSTRAP_URLS`). A
+  redirect's `owner_hint` is the owning CP's `AEGIS_CP_ADDRESS`.
 - The CP registers the gRPC health service (`grpc.health.v1.Health`) on the same
   port for Kubernetes readiness and liveness probes. The agent's probes are
   HTTP (`/health`, `/ready`) on its admin port.
