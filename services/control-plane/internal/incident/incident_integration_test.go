@@ -530,20 +530,16 @@ func TestIntegration_Incident_CorruptFSM_RejectsValidTransitions(t *testing.T) {
 	testutils.LogInfo(t, "✅ Integration test passed: Corrupt FSM successfully rejected valid Kafka transition")
 }
 
-func TestIntegration_Incident_FSMOutOfOrderDeferral(t *testing.T) {
-	testutils.WipeTestState(t, "etcd")
-	eClient, _ := clientv3.New(clientv3.Config{
-		Endpoints:   []string{testutils.DefaultEtcdUrls},
-		DialTimeout: 5 * time.Second,
-	})
-	defer eClient.Close()
-
+// outOfOrderDeferral parks an early DELIVERED, runs beforeGenerated (if any), then sends
+// the late REPORT_GENERATED and waits for the FSM to reach DELIVERED.
+func outOfOrderDeferral(t *testing.T, eClient *clientv3.Client, beforeGenerated func(ctx context.Context)) (workerID, errType string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	workerID := testutil.GetWorkerForCP(t, "cp-a", []string{"cp-a", "cp-b"})
+	workerID = testutil.GetWorkerForCP(t, "cp-a", []string{"cp-a", "cp-b"})
 	incidentID := "inc_outoforder_" + fmt.Sprint(time.Now().UnixNano())
-	errType := string(state.FailureSynthetic)
+	errType = string(state.FailureSynthetic)
 
 	// 1. Seed state as REPORT_REQUESTED
 	ws := membership.WorkerState{
@@ -599,6 +595,10 @@ func TestIntegration_Incident_FSMOutOfOrderDeferral(t *testing.T) {
 		t.Fatalf("Expected no DLQ marker, but FSM was corrupted by early DELIVERED event")
 	}
 
+	if beforeGenerated != nil {
+		beforeGenerated(ctx)
+	}
+
 	testutils.LogInfo(t, "📖 Publishing slow REPORT_GENERATED event...")
 	// 3. Publish GENERATED event
 	env := state.EventEnvelope{
@@ -629,7 +629,61 @@ func TestIntegration_Incident_FSMOutOfOrderDeferral(t *testing.T) {
 		t.Fatalf("Expected state to fast-forward to DELIVERED using deferred event, got: %v", currState)
 	}
 
+	return workerID, errType
+}
+
+func TestIntegration_Incident_FSMOutOfOrderDeferral(t *testing.T) {
+	testutils.WipeTestState(t, "etcd")
+	eClient, _ := clientv3.New(clientv3.Config{
+		Endpoints:   []string{testutils.DefaultEtcdUrls},
+		DialTimeout: 5 * time.Second,
+	})
+	defer eClient.Close()
+
+	outOfOrderDeferral(t, eClient, nil)
+
 	testutils.LogInfo(t, "✅ Integration test passed: FSM correctly deferred out-of-order events without corruption")
+}
+
+// The replayed DELIVERED used to be fenced with the report.generated partition/offset on the
+// delivery.status key. With those fences seeded high it got rejected, and the retried
+// report.generated then marked the FSM corrupt.
+func TestIntegration_Incident_FSMOutOfOrderDeferral_IgnoresDeliveryStatusFences(t *testing.T) {
+	testutils.WipeTestState(t, "etcd")
+	eClient, _ := clientv3.New(clientv3.Config{
+		Endpoints:   []string{testutils.DefaultEtcdUrls},
+		DialTimeout: 5 * time.Second,
+	})
+	defer eClient.Close()
+
+	high := fmt.Sprintf("%020d", int64(1)<<40)
+	var fenceKeys []string
+	workerID, errType := outOfOrderDeferral(t, eClient, func(ctx context.Context) {
+		testutils.LogInfo(t, "📖 Seeding high delivery.status fences...")
+		for p := 0; p < testutils.GetTopicPartitionCount(incident.TopicDeliveryStatus); p++ {
+			key := fmt.Sprintf("aegis:cp:state:fencing:%s:%d", incident.TopicDeliveryStatus, p)
+			if _, err := eClient.Put(ctx, key, high); err != nil {
+				t.Fatalf("failed to seed fence %s: %v", key, err)
+			}
+			fenceKeys = append(fenceKeys, key)
+		}
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	markerKey := fmt.Sprintf("aegis:cp:state:dlq:corrupt:%s:%s", workerID, errType)
+	if getResp, err := eClient.Get(ctx, markerKey); err != nil || len(getResp.Kvs) > 0 {
+		t.Fatalf("Expected no DLQ marker after the replay (err=%v)", err)
+	}
+	for _, key := range fenceKeys {
+		getResp, err := eClient.Get(ctx, key)
+		if err != nil || len(getResp.Kvs) != 1 || string(getResp.Kvs[0].Value) != high {
+			t.Fatalf("Expected fence %s to stay at %s (err=%v, kvs=%v)", key, high, err, getResp)
+		}
+	}
+
+	testutils.LogInfo(t, "✅ Integration test passed: deferred DELIVERED replay left the delivery.status fences alone")
 }
 
 func TestIntegration_Incident_FSMDeferredEventTimeout(t *testing.T) {

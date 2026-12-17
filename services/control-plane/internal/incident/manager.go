@@ -129,7 +129,7 @@ func (m *Manager) HandleDetection(ctx context.Context, result state.DetectionRes
 	slog.Info("Incident detected and new FSM initiated", "component", "INCIDENT_MANAGER", "event", "FSM_INITIATED", "worker_id", inc.WorkerID, "incident_id", inc.IncidentID, "failure_type", inc.FailureType, "corr_id", inc.CorrelationID)
 
 	if err := executeFSMTransition(ctx, m.store, m.publisher, m.producer, "INCIDENT_MANAGER", inc.WorkerID, string(inc.FailureType), inc.IncidentID, inc.CorrelationID, state.WorkerSuspected, "", 0, 0); err != nil {
-		if errors.Is(err, ErrCorruptFSM) {
+		if errors.Is(err, ErrFSMMarkedCorrupt) {
 			return state.Incident{}, false, nil
 		}
 		return state.Incident{}, false, err
@@ -145,7 +145,7 @@ func (m *Manager) HandleDetection(ctx context.Context, result state.DetectionRes
 
 	inc.State = state.WorkerDiagnosticsTriggered
 	if err := executeFSMTransition(ctx, m.store, m.publisher, m.producer, "INCIDENT_MANAGER", inc.WorkerID, string(inc.FailureType), inc.IncidentID, inc.CorrelationID, state.WorkerDiagnosticsTriggered, "", 0, 0); err != nil {
-		if errors.Is(err, ErrCorruptFSM) {
+		if errors.Is(err, ErrFSMMarkedCorrupt) {
 			return state.Incident{}, false, nil
 		}
 		return state.Incident{}, false, err
@@ -179,7 +179,7 @@ func (m *Manager) HandleDetection(ctx context.Context, result state.DetectionRes
 
 	inc.State = state.WorkerDiagnosticsCollected
 	if err := executeFSMTransition(ctx, m.store, m.publisher, m.producer, "INCIDENT_MANAGER", inc.WorkerID, string(inc.FailureType), inc.IncidentID, inc.CorrelationID, state.WorkerDiagnosticsCollected, "", 0, 0); err != nil {
-		if errors.Is(err, ErrCorruptFSM) {
+		if errors.Is(err, ErrFSMMarkedCorrupt) {
 			return state.Incident{}, false, nil
 		}
 		return state.Incident{}, false, err
@@ -196,7 +196,7 @@ func (m *Manager) HandleDetection(ctx context.Context, result state.DetectionRes
 
 	inc.State = state.WorkerReportRequested
 	if err := executeFSMTransition(ctx, m.store, m.publisher, m.producer, "INCIDENT_MANAGER", inc.WorkerID, string(inc.FailureType), inc.IncidentID, inc.CorrelationID, state.WorkerReportRequested, "", 0, 0); err != nil {
-		if errors.Is(err, ErrCorruptFSM) {
+		if errors.Is(err, ErrFSMMarkedCorrupt) {
 			return state.Incident{}, false, nil
 		}
 		return state.Incident{}, false, err

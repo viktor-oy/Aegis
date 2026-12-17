@@ -292,3 +292,47 @@ func TestFSMConsumer_DeferredDelivery_IgnoresStale(t *testing.T) {
 		t.Fatalf("expected AcquireFSMLock to be called")
 	}
 }
+
+// The replayed DELIVERED used to be fenced with the report.generated partition/offset
+// on the delivery.status key, so it either got rejected or moved an unrelated fence.
+func TestFSMConsumer_DeferredDelivery_ReplayIsNotFenced(t *testing.T) {
+	store := testutil.NewMockStore()
+	pub := &testutil.MockPublisher{}
+	consumer := NewFSMConsumer(store, pub, "cp-test")
+	ctx := context.Background()
+
+	_ = store.SetWorkerState(ctx, membership.WorkerState{
+		WorkerID:     "worker-def-3",
+		ErrorType:    string(state.FailureECCBurst),
+		IncidentID:   "inc_def_3",
+		CurrentState: string(state.WorkerReportRequested),
+	}, "", 0, 0)
+
+	early, _ := json.Marshal(map[string]any{"incident_id": "inc_def_3", "status": "delivered", "correlation_id": "corr-def-3"})
+	if err := consumer.ConsumeEvent(ctx, TopicDeliveryStatus, 3, 50, early); err != nil {
+		t.Fatalf("early DELIVERED: %v", err)
+	}
+	if parked, _ := store.GetDeferredEvent(ctx, "worker-def-3", string(state.FailureECCBurst), TopicDeliveryStatus); len(parked) == 0 {
+		t.Fatal("expected the early DELIVERED to be parked")
+	}
+
+	data, _ := json.Marshal(state.EventEnvelope{
+		EventType:     TopicReportGenerated,
+		IncidentID:    "inc_def_3",
+		WorkerID:      "worker-def-3",
+		CorrelationID: "corr-def-3",
+		Payload:       map[string]any{"failure_type": string(state.FailureECCBurst)},
+	})
+	if err := consumer.ConsumeEvent(ctx, TopicReportGenerated, 7, 900, data); err != nil {
+		t.Fatalf("report.generated: %v", err)
+	}
+
+	st, _ := store.GetWorkerState(ctx, "worker-def-3", string(state.FailureECCBurst))
+	if st == nil || st.CurrentState != string(state.WorkerDelivered) {
+		t.Fatalf("expected DELIVERED, got %+v", st)
+	}
+	want := []testutil.FencedWrite{{Topic: TopicReportGenerated, Partition: 7, Offset: 900}}
+	if got := store.FencedWrites(); len(got) != 1 || got[0] != want[0] {
+		t.Fatalf("expected only the report.generated fence %v, got %v", want, got)
+	}
+}

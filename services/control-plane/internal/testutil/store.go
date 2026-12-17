@@ -19,6 +19,14 @@ type MockStore struct {
 	dlqMarkers       map[string]string
 	deferredEvents   map[string]deferredEvent
 	acquireLockCalls int
+	fencedWrites     []FencedWrite
+}
+
+// FencedWrite is the Kafka position a state write was fenced on.
+type FencedWrite struct {
+	Topic     string
+	Partition int
+	Offset    int64
 }
 
 type deferredEvent struct {
@@ -115,7 +123,17 @@ func (s *MockStore) SetWorkerState(_ context.Context, state membership.WorkerSta
 	defer s.mu.Unlock()
 	key := state.WorkerID + ":" + state.ErrorType
 	s.workerStates[key] = state
+	if topic != "" {
+		s.fencedWrites = append(s.fencedWrites, FencedWrite{Topic: topic, Partition: partition, Offset: offset})
+	}
 	return nil
+}
+
+// FencedWrites lists the fenced state writes, in order. Unfenced writes (topic "") aren't recorded.
+func (s *MockStore) FencedWrites() []FencedWrite {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]FencedWrite(nil), s.fencedWrites...)
 }
 
 func (s *MockStore) GetWorkerState(_ context.Context, workerID string, errorType string) (*membership.WorkerState, error) {

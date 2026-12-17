@@ -2,8 +2,10 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/aegis/aegis/services/control-plane/internal/testutil"
+	"strings"
 	"testing"
 	"time"
 
@@ -400,5 +402,47 @@ func TestDetectionPayloadCarriesGPUContextAndArtifacts(t *testing.T) {
 	}
 	if arts, _ := requested["artifacts"].([]state.Artifact); len(arts) != 1 || arts[0].Kind != "XID_LOG" {
 		t.Fatalf("report.requested must carry the artifacts: %#v", requested["artifacts"])
+	}
+}
+
+// lockFailsFor makes AcquireFSMLock error for one worker, like an Etcd hiccup.
+type lockFailsFor struct {
+	*testutil.MockStore
+	workerID string
+}
+
+func (s lockFailsFor) AcquireFSMLock(ctx context.Context, workerID, errorType, incidentID string, ttl time.Duration) (bool, error) {
+	if workerID == s.workerID {
+		return false, errors.New("etcd unavailable")
+	}
+	return s.MockStore.AcquireFSMLock(ctx, workerID, errorType, incidentID, ttl)
+}
+
+func TestExpireHeartbeatsContinuesAfterAFailedWorker(t *testing.T) {
+	store := lockFailsFor{MockStore: testutil.NewMockStore(), workerID: "worker-a"}
+	pub := &testutil.MockPublisher{}
+	manager := incident.NewManager(store, pub, okDiagnostics{}, "cp-a", time.Minute)
+	cp := New("cp-a", "a:50051", staticRing{member: hashring.Member{ID: "cp-a", Address: "a:50051"}}, manager, 8, time.Second)
+
+	past := time.Now().Add(-time.Hour)
+	cp.tracker.Observe("worker-a", past) // expires first
+	cp.tracker.Observe("worker-b", past.Add(time.Second))
+
+	err := cp.ExpireHeartbeats(context.Background(), time.Now())
+	if err == nil || !strings.Contains(err.Error(), "worker-a") {
+		t.Fatalf("expected an error naming worker-a, got %v", err)
+	}
+	if strings.Contains(err.Error(), "worker-b") {
+		t.Fatalf("worker-b should not fail: %v", err)
+	}
+
+	found := false
+	for _, ev := range pub.Events() {
+		if ev.Topic == incident.TopicIncidentDetected && ev.Envelope.WorkerID == "worker-b" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("worker-b never got its missed_heartbeat incident")
 	}
 }

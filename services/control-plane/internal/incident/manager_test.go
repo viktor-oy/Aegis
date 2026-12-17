@@ -262,3 +262,59 @@ func TestHandleDetection_IgnoresOnActiveFSM(t *testing.T) {
 		t.Fatalf("expected 0 events published because the failure should be ignored, got %d", len(pub.Events()))
 	}
 }
+
+// resolvesOnSuspect acts like an operator resolving the FSM right after it enters SUSPECTED.
+type resolvesOnSuspect struct {
+	*testutil.MockStore
+}
+
+func (s resolvesOnSuspect) SetWorkerState(ctx context.Context, st membership.WorkerState, topic string, partition int, offset int64) error {
+	if err := s.MockStore.SetWorkerState(ctx, st, topic, partition, offset); err != nil {
+		return err
+	}
+	if st.CurrentState == string(state.WorkerSuspected) {
+		st.CurrentState = string(state.WorkerResolved)
+		return s.MockStore.SetWorkerState(ctx, st, "", 0, 0)
+	}
+	return nil
+}
+
+func TestHandleDetection_StopsWhenFSMMarkedCorruptMidFlow(t *testing.T) {
+	store := resolvesOnSuspect{testutil.NewMockStore()}
+	pub := &testutil.MockPublisher{}
+	manager := NewManager(store, pub, okDiagnostics{}, "cp-test", time.Minute)
+	ctx := context.Background()
+
+	inc, opened, err := manager.HandleDetection(ctx, state.DetectionResult{
+		WorkerID:      "worker-mid",
+		FailureType:   state.FailureGPUOverheat,
+		Severity:      state.SeverityCritical,
+		Reason:        "sustained overheat",
+		ObservedAt:    time.Now().UTC(),
+		CorrelationID: "corr-mid",
+	})
+	if err != nil {
+		t.Fatalf("corrupt FSM is already recorded, expected nil error, got %v", err)
+	}
+	if opened || inc.IncidentID != "" {
+		t.Fatalf("expected no incident, opened=%v inc=%v", opened, inc)
+	}
+
+	marker, _ := store.GetDLQMarker(ctx, "worker-mid", string(state.FailureGPUOverheat))
+	if marker == "" {
+		t.Fatal("expected a corrupt marker")
+	}
+
+	dlq := 0
+	for _, ev := range pub.Events() {
+		if ev.Topic == TopicReportRequested {
+			t.Fatal("report.requested published after the FSM went corrupt")
+		}
+		if ev.Topic == TopicCorruptFSMDLQ && ev.Envelope.EventType == "aegis.cp.fsm_illegal_transition" {
+			dlq++
+		}
+	}
+	if dlq != 1 {
+		t.Fatalf("expected 1 illegal transition alert, got %d", dlq)
+	}
+}

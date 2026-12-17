@@ -96,6 +96,8 @@ Repeating the current state is a no-op (an idempotent retry), except for `HEALTH
 3. An `aegis.cp.fsm_illegal_transition` alert (from, to, error) is published to `aegis.cp.corrupt-fsm.dlq` for SRE inspection and alerting. The original Kafka message isn't forwarded.
 4. The Kafka event is then committed, not retried. The marker already freezes the FSM, so a retry can't succeed and would only hold up every event behind it on the partition.
 
+The incident manager hits the same thing if the FSM changes under it mid-flow (an operator resolve, say): it just stops there, without an error, and publishes nothing more for that incident.
+
 Any other processing error (a malformed message included) isn't committed: the consumer retries it every 5s.
 
 > [!IMPORTANT]
@@ -108,7 +110,7 @@ the Composer publishes `aegis.report.generated`, the Sink picks it up straight a
 
 To keep that from tripping an illegal transition (`REPORT_REQUESTED` -> `DELIVERED`), the Control Plane catches a premature `DELIVERED` and, instead of flagging the FSM as corrupt, **defers** it: the raw Kafka payload is parked in an Etcd key (`aegis:cp:state:defer:<worker_id>:<error_type>:<event_type>`) on a lease of `AEGIS_FSM_DEFERRAL_TTL_SECONDS`. Only `DELIVERED` is deferred; an early `DELIVERY_FAILED` is handled like any other illegal transition.
 
-When `REPORT_GENERATED` does arrive, the Control Plane moves the FSM to `REPORT_GENERATED`, then `DELIVERY_IN_PROGRESS`, pulls the deferred event out of Etcd and applies the `DELIVERED`. The partition never waits on it.
+When `REPORT_GENERATED` does arrive, the Control Plane moves the FSM to `REPORT_GENERATED`, then `DELIVERY_IN_PROGRESS`, pulls the deferred event out of Etcd and applies the `DELIVERED`. The partition never waits on it. That replayed `DELIVERED` is written without an offset fence: its own offset was committed when it was parked, and the `report.generated` offset belongs to another topic.
 
 ```mermaid
 sequenceDiagram

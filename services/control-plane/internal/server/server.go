@@ -168,6 +168,8 @@ func (cp *ControlPlane) ProcessOne(ctx context.Context) (bool, error) {
 
 func (cp *ControlPlane) ExpireHeartbeats(ctx context.Context, monotonicNow time.Time) error {
 	ring := cp.currentRing()
+	// Expired() already popped the whole batch, so one failed worker can't stop the rest.
+	var errs []error
 	for _, expired := range cp.tracker.Expired(monotonicNow) {
 		owner, ok := ring.Owner(expired.WorkerID)
 		if ok && owner.ID != cp.id {
@@ -184,13 +186,14 @@ func (cp *ControlPlane) ExpireHeartbeats(ctx context.Context, monotonicNow time.
 		}
 		cp.mu.Unlock()
 		if _, _, err := cp.manager.HandleDetection(ctx, result); err != nil {
-			return err
+			errs = append(errs, fmt.Errorf("worker %s: %w", expired.WorkerID, err))
+			continue
 		}
 		cp.mu.Lock()
 		delete(cp.windows, expired.WorkerID)
 		cp.mu.Unlock()
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (cp *ControlPlane) QueueDepth() int {

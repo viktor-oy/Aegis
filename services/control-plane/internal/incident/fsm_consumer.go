@@ -160,7 +160,7 @@ func (c *FSMConsumer) handleReportGenerated(ctx context.Context, topic string, p
 		if defIncidentID != "" && !IsStale(ctx, c.store, workerID, errorType, defIncidentID) {
 			slog.Info("found deferred DELIVERED event, fast-forwarding FSM", "component", "FSM_CONSUMER", "event", "DEFERRED_FOUND", "worker_id", workerID, "error_type", errorType)
 			_ = c.store.DeleteDeferredEvent(ctx, workerID, errorType, TopicDeliveryStatus)
-			return c.handleDeliveryStatus(ctx, TopicDeliveryStatus, partition, offset, deferredPayload, true)
+			return c.handleDeliveryStatus(ctx, TopicDeliveryStatus, 0, 0, deferredPayload, true)
 		} else {
 			slog.Warn("ignoring stale deferred DELIVERED event from old incident", "component", "FSM_CONSUMER", "event", "DEFERRED_STALE", "worker_id", workerID, "old_incident_id", defIncidentID, "current_incident_id", incidentID)
 			_ = c.store.DeleteDeferredEvent(ctx, workerID, errorType, TopicDeliveryStatus)
@@ -178,7 +178,7 @@ type deliveryResultPayload struct {
 	Error         string `json:"error"`
 }
 
-func (c *FSMConsumer) handleDeliveryStatus(ctx context.Context, topic string, partition int, offset int64, value []byte, bypassLock bool) error {
+func (c *FSMConsumer) handleDeliveryStatus(ctx context.Context, topic string, partition int, offset int64, value []byte, replay bool) error {
 	var payload deliveryResultPayload
 	if err := json.Unmarshal(value, &payload); err != nil {
 		// Attempt unmarshaling as envelope
@@ -222,7 +222,8 @@ func (c *FSMConsumer) handleDeliveryStatus(ctx context.Context, topic string, pa
 		return nil
 	}
 
-	if !bypassLock {
+	// a replay runs under the report.generated lock, which the caller already holds
+	if !replay {
 		locked, err := c.store.AcquireFSMLock(ctx, workerID, errorType, incidentID, 5*time.Second)
 		// TODO: instead of simply returning nil which could signal that no err occured keep the FSM stuck indefinitely, we need to return a specific err signal for this err so that the caller of the method can do a retry e.g. the main.fsmconsumer_loop routine will prevent a kafka commit which effectively retries processing on next loop
 		// This has to be ensure throughout fsmconsumer, because loosing events that progresses the FSM is a fundamental flaw that reduces FSM efficacy, event though leaves FSM trustworthiness intact
@@ -243,9 +244,15 @@ func (c *FSMConsumer) handleDeliveryStatus(ctx context.Context, topic string, pa
 		return nil
 	}
 
+	// A replayed DELIVERED had its offset committed when it was parked: write it unfenced.
+	fenceTopic := topic
+	if replay {
+		fenceTopic = ""
+	}
+
 	isDLQ := topic == TopicDeliveryDLQ || payload.Status == "dlq"
 	if isDLQ {
-		if err := executeFSMTransition(ctx, c.store, c.publisher, c.producer, "FSM_CONSUMER", workerID, errorType, incidentID, payload.CorrelationID, state.WorkerDeliveryFailed, topic, partition, offset); err != nil {
+		if err := executeFSMTransition(ctx, c.store, c.publisher, c.producer, "FSM_CONSUMER", workerID, errorType, incidentID, payload.CorrelationID, state.WorkerDeliveryFailed, fenceTopic, partition, offset); err != nil {
 			return err
 		}
 	} else if payload.Status == "delivered" {
@@ -276,7 +283,7 @@ func (c *FSMConsumer) handleDeliveryStatus(ctx context.Context, topic string, pa
 			return nil
 		}
 
-		if err := executeFSMTransition(ctx, c.store, c.publisher, c.producer, "FSM_CONSUMER", workerID, errorType, incidentID, payload.CorrelationID, state.WorkerDelivered, topic, partition, offset); err != nil {
+		if err := executeFSMTransition(ctx, c.store, c.publisher, c.producer, "FSM_CONSUMER", workerID, errorType, incidentID, payload.CorrelationID, state.WorkerDelivered, fenceTopic, partition, offset); err != nil {
 			return err
 		}
 	} else {
