@@ -9,7 +9,7 @@ decided there's an incident. What a finished report looks like:
 ## Composer Configuration
 - `AEGIS_KAFKA_BOOTSTRAP_SERVERS`: Kafka brokers (default `kafka:9092`).
 - `AEGIS_COMPOSER_GROUP_ID`: Kafka consumer group for Composer.
-- `AEGIS_COMPOSER_INPUT_TOPIC`: Kafka topic Composer consumes from (code default `aegis.diagnostics.collected`; the Helm chart sets `aegis.report.requested`).
+- `AEGIS_COMPOSER_INPUT_TOPIC`: Kafka topic Composer consumes from (default `aegis.report.requested`).
 - `AEGIS_COMPOSER_OUTPUT_TOPIC`: Kafka topic Composer publishes incident reports to.
 - `AEGIS_COMPOSER_OFFSET_RESET`: where a new consumer group starts (default `earliest`).
 - `AEGIS_LLM_BASE_URL`, `AEGIS_LLM_MODEL`, `AEGIS_LLM_API_KEY`: the endpoint. The Helm chart points them at the in-cluster Ollama (`composer.llmBaseUrl`, `composer.llmModel`); the code's fallbacks are a vLLM service URL and `meta-llama/Llama-3.1-8B-Instruct`.

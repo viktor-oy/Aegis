@@ -23,12 +23,13 @@ class KafkaComposerConfig:
 
     @classmethod
     def from_env(cls) -> KafkaComposerConfig:
+        # `or`, not a getenv default: the Dockerfile declares these as "".
         return cls(
-            bootstrap_servers=os.getenv("AEGIS_KAFKA_BOOTSTRAP_SERVERS", "kafka:9092"),
-            group_id=os.getenv("AEGIS_COMPOSER_GROUP_ID", "aegis-report-composer"),
-            input_topic=os.getenv("AEGIS_COMPOSER_INPUT_TOPIC", "aegis.diagnostics.collected"),
-            output_topic=os.getenv("AEGIS_COMPOSER_OUTPUT_TOPIC", "aegis.report.generated"),
-            auto_offset_reset=os.getenv("AEGIS_COMPOSER_OFFSET_RESET", "earliest"),
+            bootstrap_servers=os.getenv("AEGIS_KAFKA_BOOTSTRAP_SERVERS") or "kafka:9092",
+            group_id=os.getenv("AEGIS_COMPOSER_GROUP_ID") or "aegis-report-composer",
+            input_topic=os.getenv("AEGIS_COMPOSER_INPUT_TOPIC") or "aegis.report.requested",
+            output_topic=os.getenv("AEGIS_COMPOSER_OUTPUT_TOPIC") or "aegis.report.generated",
+            auto_offset_reset=os.getenv("AEGIS_COMPOSER_OFFSET_RESET") or "earliest",
         )
 
 
