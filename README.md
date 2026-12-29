@@ -6,26 +6,7 @@ An out-of-band control plane that watches your GPU nodes, catches failures with 
 
 A C++ agent on every GPU node streams heartbeats, per-GPU telemetry and sanitized GPU artifacts to a sharded Go control plane. The control plane decides (deterministically) whether a worker is in trouble, runs the incident through a state machine kept in Etcd, and puts the events on Kafka. A Python composer turns them into a readable report with an LLM, and Go sink workers deliver it to files and email.
 
-```mermaid
-flowchart LR
-    subgraph gpunode["GPU node (DaemonSet, one per node)"]
-        A["aegis-agent (C++)<br/>NVML / DCGM / nvml-mock"]
-    end
-    subgraph cps["Control plane (Go, N replicas)"]
-        CP["hash ring, failure rules,<br/>incident FSM"]
-    end
-    A -- "gRPC telemetry stream" --> CP
-    CP <-->|"leases, locks, FSM state"| E[(Etcd)]
-    CP -- "incident, diagnostics,<br/>report.requested" --> K[(Kafka)]
-    K -- "report.requested" --> C["aegis-composer (Python)"]
-    C -- "/chat/completions" --> L["LLM<br/>(OpenAI-compatible)"]
-    C -- "report.generated" --> K
-    K -- "report.generated" --> S["aegis-sink (Go)"]
-    S --> F[File]
-    S --> M[Email / SMTP]
-    S -- "delivery.status / dlq" --> K
-    K -- "report.generated,<br/>delivery.status / dlq" --> CP
-```
+![Aegis system design](docs/diagrams/system-design.svg)
 
 ## Why
 
@@ -41,23 +22,9 @@ AI infra breaks in boring ways. GPUs overheat, VRAM fills up, ECC errors pile up
 
 ## How it works
 
-```mermaid
-stateDiagram-v2
-    direction LR
-    [*] --> HEALTHY
-    HEALTHY --> SUSPECTED: a rule fires
-    SUSPECTED --> DIAGNOSTICS_TRIGGERED
-    DIAGNOSTICS_TRIGGERED --> DIAGNOSTICS_COLLECTED
-    DIAGNOSTICS_COLLECTED --> REPORT_REQUESTED
-    REPORT_REQUESTED --> REPORT_GENERATED: composer
-    REPORT_GENERATED --> DELIVERY_IN_PROGRESS
-    DELIVERY_IN_PROGRESS --> DELIVERED: sink
-    DELIVERY_IN_PROGRESS --> DELIVERY_FAILED: sink
-    DELIVERED --> RESOLVED: aegis-cli
-    DELIVERY_FAILED --> RESOLVED: aegis-cli
-    SUSPECTED --> RESOLVED: aegis-cli
-    RESOLVED --> SUSPECTED: fires again
-```
+### Finite State Machine
+
+![Incident FSM](docs/diagrams/incident-fsm.svg)
 
 1. The agent connects to any CP from its bootstrap list. If that CP doesn't own the worker (`hash(worker_id)` on the ring), it answers with a hint and the agent reconnects to the owner.
 2. The owner runs the failure rules on every sample (overheat, VRAM pressure, ECC burst, GPU lost, SDC, model server down, latency spike) and expires missed heartbeats. When one fires it makes a deterministic `incident_id`, takes an Etcd lock and walks the FSM from `SUSPECTED` up to `REPORT_REQUESTED`, publishing to Kafka on the way.
@@ -144,6 +111,12 @@ A critical incident has occurred in the Aegis system, affecting GPU/AI infrastru
 
 When the agent sent artifacts (XID logs, state dumps, stack traces), the composer appends them after the LLM's part as `## Appendix: Diagnostic Artifacts`, exactly as sanitized on the node.
 
+## Dev workflow
+
+Every cluster comes from the same Terraform -> Helm/Kustomize -> Tilt chain; lint and unit tests don't need one.
+
+![Dev workflow](docs/diagrams/dev-workflow.svg)
+
 ## Common commands
 
 | Command | Does |
@@ -158,6 +131,40 @@ When the agent sent artifacts (XID logs, state dumps, stack traces), the compose
 | `make scenario FILE=...` | Run a scenario |
 | `make docs-check` | Every Kafka topic is documented in `docs/api/kafka.md` |
 | `make tf-destroy-all` / `make tf-kill-all` | Graceful / nuclear teardown of every local cluster |
+
+## Tech stack
+
+| | |
+| --- | --- |
+| Languages | Go, C++20 (CMake, vcpkg, GoogleTest, libFuzzer), Python 3.13 |
+| Wire | protobuf + gRPC for control and telemetry, JSON envelopes on Kafka |
+| State and messaging | Etcd (leases, locks, FSM state), Kafka |
+| GPU | NVML, DCGM (SDC diagnostics), nvml-mock / nvml-mock-ctl |
+| AI | Any OpenAI-compatible `/chat/completions` endpoint, Ollama in the local stack |
+| Infra | Kubernetes, Helm, Kustomize, Kind, Tilt, Terraform, mise |
+| Docs | D2 for the diagrams, Markdown everywhere else |
+| Distributed bits | Consistent hashing with virtual nodes, TTL membership leases, Etcd locks, bounded queues, min-heap heartbeat expiry, deterministic incident IDs, Kafka offset fencing, DLQ topics |
+| Observability | One structured log format across Go, Python and C++, correlation IDs end to end |
+| Security | Kubernetes Secrets; the chart runs every Aegis workload non-root with all capabilities dropped (the local LLM pod still runs as root) |
+
+## Repository layout
+
+```text
+services/
+  control-plane/   Go CP + cmd/aegis-cli
+  agent/           C++ GPU agent
+  composer/        Python report composer
+  sink/            Go delivery workers
+  pkg/             shared loggers (Go, Python)
+proto/  gen/       protobuf sources and generated Go/Python stubs
+contracts/         redaction rules + test vectors (agent and composer)
+infra/             helm, kustomize, terraform, kind, kafka topics, docker
+scripts/           scenario runner, topic/infra helpers, aegis-cli shim
+tests/             unit and integration
+docs/guides/       architecture, development, testing, deployment, operations
+docs/api/          gRPC and Kafka reference
+docs/diagrams/     the README diagrams (D2 source + rendered SVG)
+```
 
 ## Documentation
 
@@ -186,38 +193,6 @@ When the agent sent artifacts (XID logs, state dumps, stack traces), the compose
 - **The LLM endpoint is where data leaves the cluster**, so the composer redacts again even though the agent already did. [Composer](services/composer/README.md)
 - **GPU mocking lives in the tool.** `GPU-MOCK` is NVIDIA's nvml-mock on the agent's real code path, and nothing ever falls back to synthetic data. [Data sources](services/agent/README.md#data-sources-aegis_telemetry_data_source)
 - **A CP outage doesn't make the agent unready.** Gating rollouts on the CP would turn a CP outage into an agent outage. [Health](services/agent/README.md#health)
-
-## Tech stack
-
-| | |
-| --- | --- |
-| Languages | Go, C++20 (CMake, vcpkg, GoogleTest, libFuzzer), Python 3.13 |
-| Wire | protobuf + gRPC for control and telemetry, JSON envelopes on Kafka |
-| State and messaging | Etcd (leases, locks, FSM state), Kafka |
-| GPU | NVML, DCGM (SDC diagnostics), nvml-mock / nvml-mock-ctl |
-| AI | Any OpenAI-compatible `/chat/completions` endpoint, Ollama in the local stack |
-| Infra | Kubernetes, Helm, Kustomize, Kind, Tilt, Terraform, mise |
-| Distributed bits | Consistent hashing with virtual nodes, TTL membership leases, Etcd locks, bounded queues, min-heap heartbeat expiry, deterministic incident IDs, Kafka offset fencing, DLQ topics |
-| Observability | One structured log format across Go, Python and C++, correlation IDs end to end |
-| Security | Kubernetes Secrets; the chart runs every Aegis workload non-root with all capabilities dropped (the local LLM pod still runs as root) |
-
-## Repository layout
-
-```text
-services/
-  control-plane/   Go CP + cmd/aegis-cli
-  agent/           C++ GPU agent
-  composer/        Python report composer
-  sink/            Go delivery workers
-  pkg/             shared loggers (Go, Python)
-proto/  gen/       protobuf sources and generated Go/Python stubs
-contracts/         redaction rules + test vectors (agent and composer)
-infra/             helm, kustomize, terraform, kind, kafka topics, docker
-scripts/           scenario runner, topic/infra helpers, aegis-cli shim
-tests/             unit and integration
-docs/guides/       architecture, development, testing, deployment, operations
-docs/api/          gRPC and Kafka reference
-```
 
 ## Status
 

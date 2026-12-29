@@ -129,3 +129,13 @@ make tf-kill-all         # Forcefully kills ALL clusters
 > Kafka runs on the JVM. In `values-local.yaml` (which the `intg-test` and `scenario` overlays reuse) the Kafka controller gets a `1536Mi` memory limit and `controller.heapOpts: "-Xmx768m -Xms768m"`, down from the Bitnami chart's default of `-Xmx1024m -Xms1024m`.
 > 
 > *Do NOT* squeeze the heap much further (e.g. to `512m`). If you restrict Kafka's heap too aggressively, the JVM will churn CPU running Garbage Collection (GC). This CPU spike will cause the Kubernetes `pgrep -f kafka` liveness probes to time out, resulting in Kafka pods continuously crash-looping with `Exit Code 1` (Graceful Shutdown Timeout) due to CPU starvation, drastically slowing down integration tests. Raise the container limit first if you want to play with the heap.
+
+## Diagrams
+
+The three README diagrams are hand-written D2 in `docs/diagrams/` (`_style.d2` holds the shared colours). Edit the `.d2`, then run the command on its first line to re-render the SVG next to it, e.g.
+
+```sh
+mise exec -- d2 docs/diagrams/incident-fsm.d2 docs/diagrams/incident-fsm.svg
+```
+
+Commit both files. Nothing checks they're in sync, so re-render whenever you touch the source. The layout is TALA with a fixed seed (`tala-seeds`), so the same source gives the same picture; if a change makes a mess of it, try a few other seeds before restructuring.

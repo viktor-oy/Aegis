@@ -1,0 +1,122 @@
+# mise exec -- d2 docs/diagrams/system-design.d2 docs/diagrams/system-design.svg
+...@_style
+
+vars: {
+  d2-config: {
+    layout-engine: tala
+    theme: 0
+    pad: 40
+    sketch: false
+    data: {
+      tala-seeds: [
+        2
+      ]
+    }
+  }
+  d2-legend: {
+    a: "" {class: agent; shape: circle; width: 12}
+    b: "" {class: agent; shape: circle; width: 12}
+    a -> b: gRPC {class: grpc}
+    c: "" {class: etcd; shape: circle; width: 12}
+    d: "" {class: etcd; shape: circle; width: 12}
+    c -> d: Etcd {class: etcd-io}
+    e: "" {class: kafka; shape: circle; width: 12}
+    f: "" {class: kafka; shape: circle; width: 12}
+    e -> f: Kafka {class: kafka-io}
+    g: "" {class: report; shape: circle; width: 12}
+    h: "" {class: report; shape: circle; width: 12}
+    g -> h: outbound {class: egress}
+    i: "" {class: danger; shape: circle; width: 12}
+    j: "" {class: danger; shape: circle; width: 12}
+    i -> j: alerts {class: alert}
+    k: "" {class: operator; shape: circle; width: 12}
+    l: "" {class: operator; shape: circle; width: 12}
+    k -> l: operator {class: manual}
+  }
+}
+
+direction: right
+
+gpu: "GPU node (DaemonSet, one per node)" {
+  class: zone
+  style.multiple: true
+
+  agent: "aegis-agent (C++)\nNVML / DCGM\nsanitises artifacts on the node" {class: agent}
+  gpus: "GPUs\nGPU / MIG / vGPU" {class: agent; shape: rectangle}
+  models: "model servers\nblack box, not on our path" {class: blackbox}
+  hostengine: "DCGM hostengine\noptional, SDC on idle GPUs" {class: blackbox}
+
+  agent -> gpus: reads
+  agent -> hostengine: diag {style.stroke-dash: 4}
+  models -> gpus: run on {style.stroke-dash: 4}
+}
+
+detect: "Detection: deterministic, never calls the LLM" {
+  class: zone
+
+  cp: "aegis-control-plane (Go), N replicas" {
+    class: cp
+    style.multiple: true
+
+    ring: "hash ring\nvnodes from Etcd leases"
+    ingest: "ingest -> failure rules\nheartbeat min-heap"
+    manager: "incident manager"
+    fsm: "FSM consumer"
+    watchdog: "watchdog"
+
+    ingest -> manager: rule fires
+  }
+
+  etcd: "Etcd\nleases · locks · FSM state\ndeferrals · corrupt markers\noffset fences" {
+    class: etcd
+    shape: cylinder
+  }
+
+  cp.ring <-> etcd: leases {class: etcd-io}
+  cp.manager -> etcd: lock, FSM {class: etcd-io}
+  cp.fsm -> etcd: FSM, fences {class: etcd-io}
+}
+
+kafka: "Kafka (aegis.* topics)" {
+  class: zone
+
+  incident: "incident.detected\ndiagnostics.requested / .collected\nreport.requested" {class: kafka; shape: queue}
+  generated: "report.generated" {class: kafka; shape: queue}
+  delivery: "report.delivery.status / .dlq" {class: kafka; shape: queue}
+  alerts: "cp.fsm.alerts\ncp.corrupt-fsm.dlq" {class: danger; shape: queue}
+}
+
+reporting: "Reporting: best effort" {
+  class: zone
+
+  composer: "aegis-composer (Python)\nredaction guard -> LLM\n-> artifact appendix" {class: report}
+  llm: "LLM endpoint\nOpenAI-compatible\n(Ollama locally)" {class: blackbox}
+  sink: "aegis-sink (Go)" {class: report; style.multiple: true}
+  file: "File" {class: report; shape: page}
+  email: "Email (SMTP)\nMailpit locally" {class: report}
+}
+
+cli: "aegis-cli\n(operator)" {class: operator; shape: person}
+
+gpu.agent -> detect.cp.ingest: "StreamTelemetry\n(heartbeats, GPU samples, artifacts)" {class: grpc}
+detect.cp.ingest -> gpu.agent: "redirect to owner" {class: grpc; style.stroke-dash: 4}
+
+detect.cp.manager -> kafka.incident: {class: kafka-io}
+kafka.incident -> reporting.composer: report.requested {class: kafka-io}
+reporting.composer -> reporting.llm: redacted prompt {class: egress}
+reporting.composer -> kafka.generated: {class: kafka-io}
+kafka.generated -> reporting.sink: {class: kafka-io}
+kafka.generated -> detect.cp.fsm: {class: kafka-io}
+reporting.sink -> reporting.file: {class: egress}
+reporting.sink -> reporting.email: {class: egress}
+reporting.sink -> kafka.delivery: {class: kafka-io}
+kafka.delivery -> detect.cp.fsm: {class: kafka-io}
+detect.cp -> kafka.alerts: "illegal transition,\nstuck, corrupt" {class: alert}
+
+cli -> detect.etcd: "resolve, repair" {class: manual}
+cli -> kafka.alerts: "tombstone, audit" {class: manual}
+
+corr: "correlation_id rides end to end: gRPC -> Kafka -> composer -> sinks" {
+  class: note
+  near: bottom-center
+}

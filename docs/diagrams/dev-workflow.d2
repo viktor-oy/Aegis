@@ -1,0 +1,92 @@
+# mise exec -- d2 docs/diagrams/dev-workflow.d2 docs/diagrams/dev-workflow.svg
+...@_style
+
+vars: {
+  d2-config: {
+    layout-engine: tala
+    theme: 0
+    pad: 40
+    sketch: false
+    data: {
+      tala-seeds: [
+        1
+      ]
+    }
+  }
+}
+
+direction: down
+
+deps: "make deps" {class: operator}
+toolchain: "mise: pinned Go, Python, kubectl, helm, kind,\ntilt, terraform, d2 ... + the C++ builder image" {class: operator}
+deps -> toolchain
+
+nocluster: "No cluster needed" {
+  class: zone
+
+  lint: "make lint\n(make format fixes it)" {class: operator}
+  unit: "make test-unit" {class: operator}
+  agent: "make agent-build / agent-test\nagent-asan / agent-tsan / agent-fuzz\n(in the builder image)" {class: operator}
+  agentintg: "make test-agent-intg\nagent binary vs a mock CP" {class: operator}
+}
+
+chain: "Every cluster, same chain" {
+  class: zone
+
+  tf: "Terraform, one workspace per env\nkind cluster + registry localhost:5001\n+ inotify sysctl on the nodes" {class: cp}
+  chart: "Helm chart + Kustomize overlay" {class: cp}
+  tilt: "Tilt\nbuilds the images, port-forwards,\ninit-kafka" {class: cp}
+
+  tf -> chart -> tilt
+}
+
+envs: "Environments (ports from scripts/ports.json)" {
+  class: zone
+  grid-columns: 3
+  grid-gap: 40
+
+  local: "local" {
+    class: zone
+    grid-columns: 1
+
+    up: "make dev-up\nkind aegis, the full stack\nTilt :10350 · Mailpit :38025" {class: agent}
+    mock: "make tilt-gpu-mock-up (nvml-mock)\nmake gpu-mock-ctl ARGS=\"fail ...\"\nto break a GPU" {class: agent}
+  }
+
+  intg: "intg-test" {
+    class: zone
+    grid-columns: 1
+
+    up: "make test-intg -> ensure_test_infra.py\nkind aegis-intg-test, infra only (Tiltfile.infra)\nTilt :10352 · Mailpit :38026" {class: agent}
+    procs: "services under test run as local\nprocesses against the cluster" {class: agent}
+    wipe: "wipe_infra_state.py between tests\nEtcd aegis:cp:state:* + Kafka records" {class: agent}
+  }
+
+  scenario: "scenario" {
+    class: zone
+    grid-columns: 1
+
+    up: "make scenario FILE=... -> runner.py\nkind aegis-scenario, nodes from the scenario file\nTilt :10354 · Mailpit :38027" {class: agent}
+    overlay: "generated overlay\n(replicas, env overrides)" {class: agent}
+    checks: "faults via agent POST /simulate\nchecks read the FSM in Etcd" {class: agent}
+  }
+}
+
+teardown: "Teardown" {
+  class: zone
+  grid-columns: 3
+
+  lite: "make dev-up-0-lite\nwipe the namespace, keep the cluster" {class: operator}
+  destroy: "make tf-destroy-all\nterraform destroy, every env" {class: operator}
+  kill: "make tf-kill-all\nkind delete + drop the state (nuclear)" {class: operator}
+}
+
+gotcha: "heads up: a new kind cluster runs pkill tilt (Terraform hook), and the intg-test /\nscenario setup runs clear-tilt-ports, which kills every port-forward. A running dev Tilt goes down." {
+  class: danger
+  near: bottom-center
+}
+
+toolchain -> nocluster
+toolchain -> chain.tf
+chain.tilt -> envs
+envs -> teardown

@@ -1,0 +1,60 @@
+# mise exec -- d2 docs/diagrams/incident-fsm.d2 docs/diagrams/incident-fsm.svg
+...@_style
+
+vars: {
+  d2-config: {
+    layout-engine: tala
+    theme: 0
+    pad: 40
+    sketch: false
+    data: {
+      tala-seeds: [
+        2
+      ]
+    }
+  }
+  d2-legend: {
+    a: "moved by the control plane" {class: cp}
+    b: "moved by Kafka events" {class: kafka}
+    c: "no open incident" {class: ok}
+    d: "failed / frozen" {class: danger}
+    e: "" {class: operator; shape: circle; width: 12}
+    f: "" {class: operator; shape: circle; width: 12}
+    e -> f: "operator (aegis-cli)" {class: manual}
+  }
+}
+
+# with TALA, left is what puts HEALTHY on the left
+direction: left
+
+HEALTHY: {class: ok}
+SUSPECTED: {class: cp}
+DIAGNOSTICS_TRIGGERED: {class: cp}
+DIAGNOSTICS_COLLECTED: {class: cp}
+REPORT_REQUESTED: {class: cp}
+REPORT_GENERATED: {class: kafka}
+DELIVERY_IN_PROGRESS: {class: kafka}
+DELIVERED: {class: kafka}
+DELIVERY_FAILED: {class: danger}
+RESOLVED: {class: ok}
+
+HEALTHY -> SUSPECTED: a rule fires
+SUSPECTED -> DIAGNOSTICS_TRIGGERED
+DIAGNOSTICS_TRIGGERED -> DIAGNOSTICS_COLLECTED
+DIAGNOSTICS_COLLECTED -> REPORT_REQUESTED
+REPORT_REQUESTED -> REPORT_GENERATED: composer
+REPORT_GENERATED -> DELIVERY_IN_PROGRESS
+DELIVERY_IN_PROGRESS -> DELIVERED: a sink delivered
+DELIVERY_IN_PROGRESS -> DELIVERY_FAILED: every sink failed
+SUSPECTED -> RESOLVED: aegis-cli {class: manual}
+DELIVERED -> RESOLVED: aegis-cli {class: manual}
+DELIVERY_FAILED -> RESOLVED: aegis-cli {class: manual}
+RESOLVED -> SUSPECTED: fires again
+
+illegal: "any illegal transition" {class: note}
+frozen: "frozen: corrupt marker\nnothing moves until repaired" {
+  class: danger
+  style.stroke-dash: 4
+}
+illegal -> frozen: {class: alert}
+frozen -> HEALTHY: "aegis-cli --fix-corrupt-fsm" {class: manual}

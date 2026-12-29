@@ -19,6 +19,8 @@ ninja = "1.13.2"
 golangci-lint = "2.15.0"
 # make python-lock only
 uv = "0.13.8"
+# docs/diagrams only
+d2 = "0.12.1"
 "go:github.com/segmentio/topicctl/cmd/topicctl" = "1.23.1"
 "go:github.com/go-delve/delve/cmd/dlv" = "1.27.2"
 
