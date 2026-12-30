@@ -22,15 +22,18 @@ WATCHDOG AND INCIDENT FSM
 - sometimes log shows no corruption exists and stuck heartbeat keeps showing despite services/infra being up for the FSM to progress
 - investigate missing `current_state` and `incident_id` fields in watchdog stuck incident log output. IMPORTANT FOR scenario runner log observability UX
 
-- FSM consumer drops an event when the FSM lock is busy: it returns nil (incident/fsm_consumer.go:116-119 for report.generated, :226-231 for delivery status, the TODO at :227), so the loop in control-plane/main.go:356-367 commits the offset and the event is gone. report.generated and delivery.status are separate consumers racing for the same 5s lock, so a fast sink can hit this in a normal run, and the FSM sits in DELIVERY_IN_PROGRESS until someone resolves it. Fix: return a lock-busy error so the 5s retry kicks in without a commit. Cost: if a CP dies holding the manager's 10m lock lease, that topic waits up to 10m
+- FSM consumer drops an event when the FSM lock is busy: it returns nil (incident/fsm_consumer.go:116-119 for report.generated, :227-232 for delivery status, the TODO at :228), so the loop in control-plane/main.go:356-367 commits the offset and the event is gone. report.generated and delivery.status are separate consumers racing for the same 5s lock, so a fast sink can hit this in a normal run, and the FSM sits in DELIVERY_IN_PROGRESS until someone resolves it. Fix: return a lock-busy error so the 5s retry kicks in without a commit. Cost: if a CP dies holding the manager's 10m lock lease, that topic waits up to 10m
 - malformed JSON on an FSM topic is retried every 5s forever, stalls the partition
+- report.generated retried after partial progress corrupts the FSM (fsm_consumer.go:136-163): if REPORT_GENERATED is written but DELIVERY_IN_PROGRESS or the deferred replay then fails, the handler returns an error and the message is retried. The retry finds DELIVERY_IN_PROGRESS (or DELIVERED), so REPORT_GENERATED is illegal and the FSM gets marked corrupt. Fix: treat it as already applied when the stored fence equals this offset, or do the whole step in one Etcd txn
+- missed-heartbeat incident lost on a failed detection: ExpireHeartbeats now carries on past a failed worker, but Expired() already popped it and nothing re-arms its deadline, so if HandleDetection fails (Etcd down, Kafka publish error) that worker never gets an incident. Fix: re-push it with a short retry deadline
 - CP: fix the delivery-status envelope fallback in `handleDeliveryStatus` (fsm_consumer.go). Any JSON object decodes into the flat result struct, so the envelope branch only runs on a decode error; an envelope-shaped status is read with an empty `status` and dropped as "non-terminal". Nothing sends envelopes there today (sink, scenario runner and tests send the bare result). Either delete the fallback or detect envelopes properly (e.g. by `payload`) if the sink moves to the common envelope.
 - HandleDetection: re-read the FSM state after AcquireFSMLock (double-checked locking). The pre-lock read is a TOCTOU; mostly harmless because the lock is a try-lock, but a goroutine stalled between its read and the lock for a whole incident flow writes a false corrupt-FSM marker.
 - ensure the right TTL is set on the distributed lock
 - analyze the effect of timeouts on all distributed lock usage. It maybe a watchdog is needed, also ensure the system is still protected if watchdog malfunctions(e.g. too late teimout refresh or failure)
 
-- only an early DELIVERED is deferred. An early DELIVERY_FAILED (aegis.report.delivery.dlq) while REPORT_REQUESTED corrupts the FSM
-- deferral expiry: AEGIS_FSM_DEFERRAL_TOLERANCE_SECONDS (120) < watchdog interval (300), so a deferral can expire between two scans and never get flagged
+- only an early DELIVERED is deferred. An early DELIVERY_FAILED (aegis.report.delivery.dlq) while REPORT_REQUESTED corrupts the FSM. Same for a `status: "dlq"` on the status topic: both count as DLQ (incident/fsm_consumer.go:253) and only `delivered` gets the deferral branch (:257-284). It's the same composer/sink race as the DELIVERED one, it just needs every sink to fail. Fix: defer it too, under its own key, and replay whichever one is parked
+- a DELIVERED that can't be parked is lost: a DeferEvent error is only logged (DEFER_ERR, fsm_consumer.go:278-279) and the handler returns nil, so the offset is committed. Return the error so the 5s retry kicks in
+- deferral expiry: AEGIS_FSM_DEFERRAL_TOLERANCE_SECONDS (120) < watchdog interval (300), so a deferral can expire between two scans and never get flagged. The chart never sets AEGIS_FSM_WATCHDOG_INTERVAL_SECONDS, so the code default 300 applies (watchdog.go:34); tolerance is read at watchdog.go:178-183. Once the lease lapses the parked DELIVERED is gone: a late report.generated then leaves the FSM in DELIVERY_IN_PROGRESS, which only raises stuck alerts, never a marker. Fix: tolerance >= interval, checked at startup
 - alternative(especially because redisTTL still introduces determinism even if the value is large and lag forgiving) to redis approach of enforcing FSM chronological determinism: consolidate Kafka topics into a generalized firehose event topic to strictly enforce FSM chronological determinism via single-partition routing.
 - NOTE: The Redis approach is vulnerable to Polling Blindness (a Nyquist theorem violation) where the Watchdog can sleep through the expiration of a deferred event. The firehose architecture prevents this entirely.
 
@@ -65,7 +68,7 @@ SRE CLI
 SECURITY
 =====
 
-******- sanitizing special chars out of various IDs might be a good idea e.g. etcd keys use ":" for key formatting(as a separator), hence ":" in  IDs used to construct etcd keys might cause issues like key splitting bugs and injection vulns
+******- validate IDs on the CP side too: etcd keys use ":" as a separator, so ":" in IDs can cause key splitting bugs and injection vulns. The C++ agent already rejects worker/node IDs outside [a-z0-9.-] (exits 78), but CP ingest takes worker_id/node_id as-is (telemetryFromProto in grpc.go), so any other client can still send ":"
 ????? - [ ] Wire production gRPC mTLS once certificate issuance is decided.
 - [ ] Security hardening the README used to claim, none of it built yet:
   - Kafka authentication and ACLs
@@ -81,9 +84,7 @@ SECURITY
 AGENT AND GPU DATA
 =====
 
-***** DDDDD- agent(Captures Dump/stacktrace -> Sanitizes&removes sensitive confidential details -> Summarizes) -> CP -> composer receives dumps/stacktrace of GPU, adds a summarized version to prompt, then append the dump/stacktrace at at the end(not in the prompt) of the AI-gen postmortem
-***** DDDD- ensure synthetic collector generated event follows a contract that can be met by various gpu stats tools
-*****- ensure diagnostics data generated by synthetic source is realistic
+*****- synthetic source realism: profiles (h100/a100/l4 memory sizes), temperatures and the thermal-slowdown bit are realistic, but it's still one GPU with fixed utilization/power and no MIG or XIDs. GPU-MOCK (nvml-mock H100 profile) is the realistic path now; decide whether SYNTHETIC needs more
 - strip out agent "backoff" check
 - opt-in AEGIS_CRASH_DUMP_DIR for real stack traces: a read-only hostPath a cooperating runtime writes to (Python faulthandler, NCCL flight recorder, CUDA coredump summaries), polled by the collector. Conflicts with the "AI runtimes are black boxes" rule, so opt-in only; weigh against the k8s controller passing the crashed container's termination message / previous logs.
 - agent boot id + sequence number in AgentTelemetry: timestamps are strictly increasing per process now, but a crash-restart reusing the same AEGIS_WORKER_ID override after an NTP step can still look stale to the CP until the clock catches up (pod-instance ids don't hit this).
@@ -108,19 +109,19 @@ DIAGNOSTICS (TriggerDiagnostics)
 INCIDENT REPORT
 =====
 
-*****- send physical and virtual GPU ID
-*****- add node ID(important incase pod is rescheduled which means worker could be lost making workerID useless) and CP ID to postmortem
+*****- send virtual GPU ID through to the incident report: the agent sends physical GPU, MIG and vGPU UUIDs, and the CP keeps GPU + MIG UUIDs (GPURef), but it drops vgpu_instances, so vGPU IDs never reach the composer
+*****- node ID and CP ID in the incident report (node ID matters in case the pod is rescheduled, which can make the workerID useless): node_id reaches the composer prompt (GPU STATE CONTEXT block) but isn't one of the Context Data fields Key Details must list, and the validator doesn't check it, so it's up to the LLM. CP ID is only in the event envelope (producer: aegis-control-plane/<id>) and the composer never reads it
 - Telemetry Snapshot (The Lead-Up)
 A brief table or summary of the metrics exactly before the crash. Elite teams don't just want to know it crashed; they want to see the slope.
-- ensure sections a pre-fix postmortem should contain according to industry standard used by elite teams, is followed
+- ensure sections a pre-fix incident report should contain according to industry standard used by elite teams, is followed
 - "Auto-Recovered Metadata"
-- synth postmortem
-- todo: postmortem gen thunderingherd due to multiple related GPU(can be virtual) failures. 
+- synth incident report
+- todo: incident report gen thunderingherd due to multiple related GPU(can be virtual) failures. 
 Normally agent running as daemonset signifies GPU failure events will not be correlated, but this is not true 
 considering the underlying GPU to node configurations e.g. The "MIG" (Multi-Instance GPU) Scenario OR multiple 
 GPUs sharing the same cooling fan. Also multiple agents being unreachable at once maybe due to undelying k8s issue, 
 but aegis should be k8s agnostic
-- postmortem coalescing maybe by virtual and physical GPU ID and node ID, multiple errorType of same worker, or more...
+- incident report coalescing maybe by virtual and physical GPU ID and node ID, multiple errorType of same worker, or more...
   > assessment: rules now run per GPU and incidents carry node_id + gpu {uuid, pci_bus_id, mig_uuids}, but FSM keys are still worker:failure_type, so a second GPU with the same failure on the same worker is deduplicated into the first incident (its GPU is not named). Coalescing/fan-out by GPU is still open.
 
 
@@ -166,7 +167,6 @@ CONTROL PLANE (DETECTION, TRACKER, RING)
 - use waitGroup for control loops and other important areas
 - protect various interval timers(e.g. for various loops in main.go) from compute delay to ensure they are steady
 
-*****- confirm detection rules
 - detection returns the first matching rule per sample, so a concurrent fault (e.g. ecc_burst during a sustained gpu_overheat) only shows up once the first one stops matching. README said they run independently
 - CP: configurable rule thresholds; per-GPU thermal threshold from the NVML slowdown temperature (in the state dump) instead of a flat 85C.
 - CP: standalone XID rule (XID 13/31/43/79...); today XIDs only corroborate SDC and drive gpu_lost.
@@ -192,15 +192,15 @@ CONTROL PLANE (DETECTION, TRACKER, RING)
 KAFKA
 =====
 
-- Kafka consumers that start before their topics have partitions never get any (seen on a fresh `make tilt-gpu-mock-up`: aegis-cp-fsm-group and aegis-sink-workers were Stable with members but no assignments, so postmortems sat in aegis.postmortem.generated until the CP and sink pods were restarted). kafka-go only re-reads partitions with `WatchPartitionChanges`; set it on the FSM and sink readers, or gate their start on the topics existing.
+- Kafka consumers that start before their topics have partitions never get any (seen on a fresh `make tilt-gpu-mock-up`: aegis-cp-fsm-group and aegis-sink-workers were Stable with members but no assignments, so incident reports sat in aegis.report.generated until the CP and sink pods were restarted). kafka-go only re-reads partitions with `WatchPartitionChanges`; set it on the FSM and sink readers, or gate their start on the topics existing.
 - Pass explicit "Key" of grabbing workerID. Because some kafka client does have a workerID they simply pass nonWorkerID value to it. Bad pattern
 - seems CP does not create a complete kafka envelope, fix and ensure(in intg and unit tests also) the composer sends all data to composer
 - also ensure contract between all kafka producer and consumer, also have types file shared between services and tests files, and remove redundant types
-- explicitly add `failure_type` into Composer's `aegis.postmortem.generated` payload, and fix the `causation_id` UUID mapping to bypass expensive `ListActiveWorkerStates` fallback.
+- explicitly add `failure_type` into Composer's `aegis.report.generated` payload, and fix the `causation_id` mapping to bypass expensive `ListActiveWorkerStates` fallback. The CP's events carry `causation_id = <worker_id>:<failure_type>` and handleReportGenerated tries to read that back (fsm_consumer.go:84-90), but the composer sets it to the source event_id (composer/service.py:70) and sends no failure_type, so every report.generated takes the full scan (:92-103). Delivery results have neither, so they always scan too (:203-212).
 - ensure just enough info is sent between services(e.g. agent sends object that includes old telemetry and logs) to save bandwidth
 - tombstone feature in composer and sink to avoid those services processing staleevents and sending obsolete notification. But without concepts(e.g. FSM) from CP bleeding into those services i.e. they should know little and avoid being too stateful.
 
-- [ ] infra: Adjust `/infra` and other workflow code (e.g. Helm values, python scripts) for `AEGIS_TOPIC_POSTMORTEM_GENERATED`, `AEGIS_TOPIC_DELIVERY_STATUS`, and `AEGIS_TOPIC_DELIVERY_DLQ` environment variables.
+- [ ] infra: Adjust `/infra` and other workflow code (e.g. Helm values, python scripts) for `AEGIS_TOPIC_REPORT_GENERATED`, `AEGIS_TOPIC_DELIVERY_STATUS`, and `AEGIS_TOPIC_DELIVERY_DLQ` environment variables.
 - parameterize eventTypes and topics 
 - ensure all kafka topics are parameterized
 - avoid hardcoding config fields in intg e.g. kafka topics
@@ -218,7 +218,7 @@ COMPOSER
 SINK
 =====
 
-- sink idempotency (sink/internal/delivery/delivery.go): `seen` is set at :62, before the status is published at :97. If that publish fails, the retry loop (sink/main.go:174-182) gets duplicate_skipped with a nil error and commits, so no status ever goes out and the FSM sits in DELIVERY_IN_PROGRESS. `seen` is also per pod and in memory, so a restarted pod (or another one after a rebalance) delivers the same report again: a second file, a second email. Fix: keep the result per incident and re-publish it on a duplicate instead of skipping. The cross-pod/restart part is the "should sink delivery.Worker.seen map be replaced with redis?" and "enforce file/email sink idempotency" items
+- sink idempotency (sink/internal/delivery/delivery.go): `seen` is set at :62, before the status is published at :97. If that publish fails, the retry loop (sink/main.go:174-182) gets duplicate_skipped with a nil error and commits, so no status ever goes out and the FSM sits in DELIVERY_IN_PROGRESS. Same when every sink failed: the `dlq` result goes out on the same call (delivery.go:86-99), so a failed DLQ publish (after the publisher's own 10 x 500ms, sink/internal/kafka/kafka.go:44-54) loses it too. `seen` is also per pod and in memory, so a restarted pod (or another one after a rebalance) delivers the same report again: a second file, a second email. Fix: keep the result per incident and re-publish it on a duplicate instead of skipping. The cross-pod/restart part is the "should sink delivery.Worker.seen map be replaced with redis?" and "enforce file/email sink idempotency" items
 - should sink delivery.Worker.seen map be replaced with redis?
 - fix(sink,agent): enforce file/email sink idempotency and uuidv4 correlation IDs
 ////// - refactor sink service to use two in-process Kafka consumer instances with separate group IDs (e.g., `aegis-sink-file` and `aegis-sink-email`) instead of a composite program loop over sink adapters. Weakness of current program loop: a failure or timeout in an external dependency (like SMTP email) prevents clean offset commitment, causing duplicate file sink writes on retry and coupling independent destinations into a single failure domain.
@@ -240,7 +240,7 @@ HELM AND CONFIG
 
 - chart image defaults are `aegis-*:latest` (helm values.yaml:8,57,91,121,207), values-staging.yaml sets the same and the prod overlay doesn't override them, so a prod render ships `:latest`. Breaks the pin rule (agents.md:31, "never use latest"). Harmless under Tilt, it swaps in the images it builds
 - published helm repo (README had `helm repo add aegis https://charts.aegis.io`)
-- helm: heartbeat expiry 30s vs agent interval 15s (2x, README says >= 3x). Template fallbacks for the watchdog env (20/10/5) disagree with values.yaml (900/1020/120)
+- helm: heartbeat expiry 30s vs agent interval 15s (2x, README says >= 3x). Template fallbacks for the watchdog env (20/10/5) disagree with values.yaml (900/1020/120). They're at templates/apps.yaml:415-420 and only bite if values.yaml loses the keys, but then a 20s stuck threshold flags nearly every incident as stuck
 - is it possible for intg kustomize overlay(which includes values yaml) to inherit local, in order to keep the code DRY?
 - use helmCharts field
 - ensure require env or get env are used at the right places project wide
@@ -280,7 +280,7 @@ TESTING
 
 - [ ] **Unified Infrastructure Polling (`ensure_infra.py`)**: Consolidate `ensure_test_infra.py` and `runner.py` polling logic into a single shared script. The script should use a hybrid approach: querying the Tilt API (`http://localhost:<tilt-port>/api/view`) to ensure Kubernetes workloads are fully built and `Ready`, AND using `check_port()` to guarantee that local `kubectl port-forward` sockets are actually open and accepting connections (since Tilt API only confirms the port-forward bash script is running, not that the port successfully bound).
 - can infrastart logic be modularized across runner.py and ensure_test_infra.py?
-- creating the test cluster runs `pkill tilt` and clear-tilt-ports kills every resilient-port-forward.sh, so both take down a running dev session
+- creating the test cluster runs `pkill tilt` and clear-tilt-ports kills every resilient-port-forward.sh, so both take down a running dev session. The pkill is `null_resource.tilt_restart_hook` (infra/terraform/local/main.tf:103-110), which fires on any new kind cluster in any workspace: `make test-tf-up` (ensure_test_infra.py:67) and `make scenario-tf-up` (scenario-runner/runner.py:142). The port-forward kill is clear_tilt_ports.py:69, called from ensure_test_infra.py:35,61,164 and runner.py:138,257. So a scenario run does it too
 - add to ensure_test_infra, logic that checks if kafka and redis has grown enormously due to previous tests and then nukes it
 - wipe-test-state can be renamed to wipe-infra-state to make it more general for test and non tests cases
 - WipeTestState kafka json file cache, ensure it is discarded when topics.yaml is edited
@@ -299,6 +299,7 @@ TESTING
 - ensure all intg tests start the binary once
 
 - CP intg: TestIntegration_Incident_FSMOutOfOrderDeferral fails when the whole incident package runs (passes alone; same at 18fc115, so it predates the C++ agent work). Early DELIVERED event never shows up as deferred, or GENERATED never fast-forwards: probably a consumer group / etcd prefix left over by an earlier test in the package.
+  > assessment (2026-12-30): passed in two full package runs (`make test-control-plane-intg`, then the incident package alone), with and without the deferred-replay fence fix, so it didn't reproduce. The replay used to be fenced on report.delivery.status with report.generated's partition/offset, which can fail this test depending on offsets; that's fixed and pinned by ..._IgnoresDeliveryStatusFences. Close this if it stays green.
 - TestIntegration_Incident_CorruptFSM_WatchdogAlert_And_Sharding and TestIntegration_Incident_FSMDeferredEventTimeout have some level of parity and can be kept DRY
 - should TestIntegration_Incident_KafkaPublishFailureRollback cleanup grpc stream or does ctx handle it already?
 - refactor `readExpectedEvents` in `server_integration_test.go` to scan expected topics concurrently instead of sequentially to drastically speed up CP integration tests.
